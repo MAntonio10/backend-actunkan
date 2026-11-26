@@ -17,6 +17,7 @@ const prisma = new PrismaClient();
 const INDICES = [
   { nombre: 'UX_Ticket_idLocal', tabla: 'Ticket' },
   { nombre: 'UX_FolioReservado_idTicket', tabla: 'FolioReservado' },
+  { nombre: 'UX_Ticket_dispositivo_folio', tabla: 'Ticket' },
 ];
 
 async function main() {
