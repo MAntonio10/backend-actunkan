@@ -22,6 +22,7 @@ import { TarifasModule } from './tarifas/tarifas.module';
 import { TicketsModule } from './tickets/tickets.module';
 import { ReportesModule } from './reportes/reportes.module';
 import { DispositivosModule } from './dispositivos/dispositivos.module';
+import { ConfiguracionModule } from './configuracion/configuracion.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from './auth/guards/permissions.guard';
 
@@ -66,6 +67,7 @@ import { PermissionsGuard } from './auth/guards/permissions.guard';
     TicketsModule,
     ReportesModule,
     DispositivosModule,
+    ConfiguracionModule,
   ],
   controllers: [AppController],
   providers: [

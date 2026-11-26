@@ -100,10 +100,11 @@ export class EmitirTicketDto {
   @IsPositive({ message: 'El ID del país debe ser positivo.' })
   idPais?: number;
 
-  @IsNotEmpty({ message: 'El tipo de recorrido es obligatorio.' })
+  /** Obligatorio solo en las cuevas; en las demás atracciones se ignora. */
+  @IsOptional()
   @IsInt({ message: 'El ID del tipo de recorrido debe ser un número entero.' })
   @IsPositive({ message: 'El ID del tipo de recorrido debe ser positivo.' })
-  idTipoRecorrido: number;
+  idTipoRecorrido?: number;
 
   @IsArray({ message: 'Las cantidades deben enviarse como un arreglo.' })
   @ArrayMinSize(1, {

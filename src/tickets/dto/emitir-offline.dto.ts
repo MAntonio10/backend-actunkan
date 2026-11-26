@@ -82,6 +82,16 @@ export class VentaOfflineDto extends EmitirTicketDto {
   @MaxLength(128, { message: 'La firma no puede exceder 128 caracteres.' })
   firma?: string;
 
+  /**
+   * Conteo propio de la taquilla (1, 2, 3…) del folio del visitante; el del guía
+   * es el siguiente. No se imprime: sirve para detectar folios que se emitieron
+   * y nadie rindió, ahora que el número impreso es de la serie oficial.
+   */
+  @IsOptional()
+  @IsInt({ message: 'La secuencia debe ser un número entero.' })
+  @IsPositive({ message: 'La secuencia debe ser positiva.' })
+  secuencia?: number;
+
   /** Firma del segundo folio, cuando la venta lleva guía sin carnet. */
   @IsOptional()
   @IsString({ message: 'La firma del guía debe ser una cadena de texto.' })

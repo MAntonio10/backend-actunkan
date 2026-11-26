@@ -14,7 +14,7 @@ const prisma = new PrismaClient();
 
 const ATRACCIONES = [
   { codigo: 'cuevas', nombre: 'Cuevas Actun Kan' },
-  { codigo: 'mariposario', nombre: 'Mariposario' },
+  { codigo: 'mariposario', nombre: 'Biblioteca Ambiental' },
 ];
 
 const ORIGENES = [
@@ -152,7 +152,7 @@ async function main() {
         if (!idTipoVisitante) continue;
 
         const vigente = await prisma.tarifa.findFirst({
-          where: { idAtraccion, idOrigen, idTipoVisitante, vigenteHasta: null },
+          where: { idAtraccion, idOrigen, idTipoVisitante, idTipoRecorrido: null, vigenteHasta: null },
         });
 
         if (!vigente) {

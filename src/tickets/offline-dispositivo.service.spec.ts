@@ -14,9 +14,8 @@ import { anioDeNegocio, getFechaUTC6 } from '../common/utils/date.util';
 
 const EJECUTOR = { id: 3, email: 'taquilla@test.com' };
 const SERIE = 'D03';
-// El año del folio es el de Guatemala: `getFullYear()` discrepa durante las
-// primeras seis horas de cada 1 de enero si el servidor corre en UTC.
-const FOLIO = `TCK-${SERIE}-${anioDeNegocio()}-000123`;
+// La taquilla imprime la nomenclatura oficial, igual que el servidor.
+const FOLIO = 'NRC-0005';
 
 /** Una taquilla de verdad: llave ECDSA P-256 y firma hecha con WebCrypto. */
 async function crearTaquilla(extra: any = {}) {
@@ -203,21 +202,6 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
     const codigoDe = async (venta: any) =>
       (await subir({}, [venta])).resultados[0];
 
-    it('rechaza un folio de la serie de otra taquilla', async () => {
-      const ajeno = 'TCK-D09-2026-000001';
-      const res = await codigoDe(
-        await ventaBase({
-          numeroTicket: ajeno,
-          firma: await taquilla.firmar(ajeno),
-        }),
-      );
-
-      expect(res).toMatchObject({
-        estado: 'RECHAZADO',
-        codigo: 'FOLIO_DE_OTRA_SERIE',
-      });
-    });
-
     it('rechaza una firma que no es de esta taquilla', async () => {
       const otra = await crearTaquilla();
       const res = await codigoDe(
@@ -241,10 +225,15 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
 
     // Mismo folio en dos ventas: hay dinero cobrado que alguien tiene que revisar.
     it('rechaza un folio que ya respalda otro ticket', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
-        id: 99,
-        numeroTicket: FOLIO,
-      });
+      // Solo la búsqueda por lo que imprimió esta taquilla lo encuentra; la de
+      // idempotencia (por idLocal) no.
+      prisma.ticket.findFirst.mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          where.folioDispositivo === FOLIO && where.idDispositivoTaquilla === 7
+            ? { id: 99, numeroTicket: FOLIO }
+            : null,
+        ),
+      );
       const res = await codigoDe(await ventaBase());
 
       expect(res).toMatchObject({
@@ -314,13 +303,14 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
   describe('forma del folio', () => {
     const codigoDe = async (venta: any) =>
       (await subir({}, [venta])).resultados[0];
-    const anio = new Date().getFullYear();
+    const anio = anioDeNegocio();
 
     it.each([
-      ['TCK-D03-2026-12', 'correlativo corto'],
-      ['TCK-D03-26-000123', 'año de dos dígitos'],
-      ['TCK-D03-2026-000123-X', 'sobra texto al final'],
-      ['PASE-D03-2026-000123', 'prefijo distinto'],
+      ['NRC-12', 'correlativo corto'],
+      ['XRC-0001', 'serie que no existe'],
+      ['TCK-26-000123', 'año de dos dígitos'],
+      ['NRC-0001-X', 'sobra texto al final'],
+      ['TCK-D03-2026-000123', 'formato viejo de taquilla'],
     ])('rechaza %s (%s)', async (folio) => {
       const res = await codigoDe(
         await ventaBase({
@@ -335,44 +325,22 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
       });
     });
 
-    /**
-     * El caso que motivó validar el formato entero: la tablet numera con su propio
-     * reloj, así que con la fecha mal puesta produce folios de otro año y nadie lo
-     * nota hasta que alguien busca esa venta por fecha.
-     */
-    it('rechaza un folio numerado en un año que no corresponde', async () => {
-      const futuro = `TCK-D03-${anio + 1}-000123`;
-      const res = await codigoDe(
-        await ventaBase({
-          numeroTicket: futuro,
-          firma: await taquilla.firmar(futuro),
-        }),
-      );
+    it.each([['ERL-0042'], [`TCK-${anio}-000045`]])(
+      'acepta la nomenclatura oficial %s',
+      async (folio) => {
+        const res = await codigoDe(
+          await ventaBase({
+            numeroTicket: folio,
+            firma: await taquilla.firmar(folio),
+          }),
+        );
 
-      expect(res.codigo).toBe('FOLIO_DE_OTRA_SERIE');
-    });
+        expect(res.codigo).not.toBe('FOLIO_DE_OTRA_SERIE');
+      },
+    );
 
-    // Una venta del 31 de diciembre subida el 1 de enero es legítima.
-    it('acepta el año anterior, por el cruce de fin de año', async () => {
-      const previo = `TCK-D03-${anio - 1}-000123`;
-      const res = await codigoDe(
-        await ventaBase({
-          numeroTicket: previo,
-          firma: await taquilla.firmar(previo),
-        }),
-      );
-
-      expect(res.codigo).not.toBe('FOLIO_DE_OTRA_SERIE');
-    });
-
-    it('anota el correlativo más alto que llegó de esa taquilla', async () => {
-      const folio = `TCK-D03-${anio}-000450`;
-      await subir({}, [
-        await ventaBase({
-          numeroTicket: folio,
-          firma: await taquilla.firmar(folio),
-        }),
-      ]);
+    it('anota el conteo más alto que llegó de esa taquilla', async () => {
+      await subir({}, [await ventaBase({ secuencia: 450 })]);
 
       expect(prisma.dispositivoTaquilla.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -381,18 +349,12 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
       );
     });
 
-    it('no retrocede el correlativo con una venta vieja que llega tarde', async () => {
+    it('no retrocede el conteo con una venta vieja que llega tarde', async () => {
       prisma.dispositivoTaquilla.findUnique.mockResolvedValue({
         ...taquilla.registro,
         ultimoCorrelativo: 900,
       });
-      const folio = `TCK-D03-${anio}-000450`;
-      await subir({}, [
-        await ventaBase({
-          numeroTicket: folio,
-          firma: await taquilla.firmar(folio),
-        }),
-      ]);
+      await subir({}, [await ventaBase({ secuencia: 450 })]);
 
       // Sí se actualiza la fila —el folio cuenta como rendido— pero el máximo visto
       // no baja. Son dos contadores con reglas distintas sobre la misma fila.
@@ -403,18 +365,10 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
 
     /**
      * La resta entre lo numerado y lo rendido es lo que delata un cobro desviado.
-     * Por eso el folio cuenta como rendido SIEMPRE que llega, sea o no el más alto:
-     * si solo contara al avanzar el máximo, una venta que llega tarde dejaría un
-     * hueco permanente y la cifra acusaría a alguien sin motivo.
+     * Por eso el folio cuenta como rendido SIEMPRE que llega, sea o no el más alto.
      */
     it('todo folio que llega cuenta como rendido, avance o no el máximo', async () => {
-      const folio = `TCK-D03-${anio}-000450`;
-      await subir({}, [
-        await ventaBase({
-          numeroTicket: folio,
-          firma: await taquilla.firmar(folio),
-        }),
-      ]);
+      await subir({}, [await ventaBase({ secuencia: 450 })]);
 
       const datos = prisma.dispositivoTaquilla.update.mock.calls[0][0].data;
       expect(datos.foliosRendidos).toEqual({ increment: 1 });
@@ -428,8 +382,8 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
    * Importa que mezclarlas no arruine el lote entero.
    */
   describe('convivencia de los dos modelos', () => {
-    it('una venta de folio reservado enviada en modo dispositivo se rechaza sola', async () => {
-      const viejo = 'TCK-2026-000045'; // sin serie de taquilla: es de los reservados
+    it('una venta con el folio viejo de taquilla se rechaza sola', async () => {
+      const viejo = 'TCK-D03-2026-000045'; // formato anterior a la nomenclatura oficial
       const res = await subir({}, [
         await ventaBase({
           idLocal: 'vieja',
@@ -525,25 +479,6 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
   });
 
   /**
-   * El folio ya dice de qué taquilla salió, así que mandar `dispositivo` aparte es
-   * redundante. Que fuera obligatorio costó caro: el sellado del uso lo omitía, el
-   * servidor caía a HMAC, el rechazo parecía un pase inválido y se tragaba en
-   * silencio el sello de una venta legítima.
-   */
-  describe('la serie del folio identifica a la taquilla', () => {
-    it('el patrón acepta la forma canónica y rechaza las cercanas', () => {
-      const patron = /^[^-]+-(D[0-9]{2,})-[0-9]{4}-[0-9]{6}$/;
-
-      expect(patron.exec('TCK-D03-2026-000123')?.[1]).toBe('D03');
-      expect(patron.exec('TCK-D120-2026-000123')?.[1]).toBe('D120');
-      // Un folio del servidor no lleva serie de taquilla y no debe deducir ninguna.
-      expect(patron.exec('TCK-2026-000123')).toBeNull();
-      expect(patron.exec('TCK-X03-2026-000123')).toBeNull();
-      expect(patron.exec('TCK-D3-2026-000123')).toBeNull();
-    });
-  });
-
-  /**
    * Descartar un cobro sin conexión es la única operación donde puede desaparecer
    * dinero sin dejar rastro: esa venta nunca llegó al servidor. Declararla no impide
    * el desvío —quien controle el equipo puede callarse— pero le quita el silencio.
@@ -602,7 +537,9 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
 
     // Sería borrar del cuadre una venta que sí entró.
     it('rechaza declarar descartado un folio que ya es ticket', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({ id: 99 });
+      prisma.ticket.findFirst.mockImplementation(({ where }: any) =>
+        Promise.resolve(where.folioDispositivo === FOLIO ? { id: 99 } : null),
+      );
       const res = await declarar({}, [await descarteBase()]);
 
       expect(res.resultados[0]).toMatchObject({ codigo: 'FOLIO_YA_EMITIDO' });
@@ -695,6 +632,18 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
       );
     });
 
+    // Dos taquillas pueden imprimir el mismo número: el descarte es único por equipo.
+    it('busca el descarte previo por taquilla y número', async () => {
+      await declarar({}, [await descarteBase()]);
+
+      expect(prisma.descarteOffline.findUnique.mock.calls[0][0].where).toEqual({
+        idDispositivoTaquilla_numeroTicket: {
+          idDispositivoTaquilla: 7,
+          numeroTicket: FOLIO,
+        },
+      });
+    });
+
     it('reintentar la declaración no la duplica ni cuenta dos veces el folio', async () => {
       prisma.descarteOffline.findUnique.mockResolvedValue({ id: 5 });
       const res = await declarar({}, [await descarteBase()]);
@@ -755,6 +704,7 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
           totalPersonas: 1,
         }),
         resolverGuia: jest.fn().mockResolvedValue(null),
+        asignarNumeroTicket: jest.fn().mockResolvedValue('NRC-0001'),
         findOne: jest.fn().mockResolvedValue({ id: 292, numeroTicket: FOLIO }),
       };
 
@@ -780,6 +730,18 @@ describe('OfflineService · emisión firmada por la taquilla', () => {
         estado: 'CREADO',
       });
       expect(prisma.ticket.create).toHaveBeenCalledTimes(1);
+    });
+
+    // El servidor decide el número; lo impreso se le pasa como propuesta y queda
+    // guardado (interno) porque es lo que lleva el QR.
+    it('le pide al servidor el número, proponiendo el que imprimió la taquilla', async () => {
+      await subir({}, [await ventaBase()]);
+
+      const asignar = (service as any).ticketsService.asignarNumeroTicket;
+      expect(asignar.mock.calls[0][4]).toBe(FOLIO);
+      const data = prisma.ticket.create.mock.calls[0][0].data;
+      expect(data.numeroTicket).toBe('NRC-0001');
+      expect(data.folioDispositivo).toBe(FOLIO);
     });
 
     /**

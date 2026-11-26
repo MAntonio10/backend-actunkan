@@ -37,3 +37,13 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_FolioReservado_idTicke
     CREATE UNIQUE INDEX UX_FolioReservado_idTicket
         ON dbo.FolioReservado (idTicket)
         WHERE idTicket IS NOT NULL;
+
+-- Un número impreso por una taquilla respalda como máximo un ticket de ESA
+-- taquilla. Dos equipos sin conexión sí pueden imprimir el mismo. Null en toda
+-- venta online.
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_Ticket_folioDispositivo' AND object_id = OBJECT_ID('dbo.Ticket'))
+    DROP INDEX UX_Ticket_folioDispositivo ON dbo.Ticket;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_Ticket_dispositivo_folio' AND object_id = OBJECT_ID('dbo.Ticket'))
+    CREATE UNIQUE INDEX UX_Ticket_dispositivo_folio
+        ON dbo.Ticket (idDispositivoTaquilla, folioDispositivo)
+        WHERE folioDispositivo IS NOT NULL;

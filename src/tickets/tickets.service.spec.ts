@@ -153,6 +153,7 @@ describe('TicketsService', () => {
       ticket: {
         findMany: jest.fn(),
         findUnique: jest.fn(),
+        findFirst: jest.fn(),
         update: jest.fn(),
         count: jest.fn(),
         aggregate: jest.fn(),
@@ -559,12 +560,47 @@ describe('TicketsService', () => {
   });
 
   describe('folio y QR', () => {
-    it('genera el folio como texto con la serie configurada', async () => {
-      const anio = new Date().getFullYear();
+    it('en las cuevas usa la serie de origen y recorrido (NRC-0001)', async () => {
       const res = await service.emitir(dtoBase(), EJECUTOR);
 
       expect(typeof res.tickets[0].numeroTicket).toBe('string');
+      expect(res.tickets[0].numeroTicket).toBe('NRC-0001');
+      expect(tx.correlativo.upsert.mock.calls[0][0].where).toEqual({
+        serie_anio: { serie: 'NRC', anio: 0 },
+      });
+    });
+
+    it('extranjero en recorrido largo numera en ERL', async () => {
+      tx.origenVisitante.findUnique.mockResolvedValue(EXTRANJERO);
+      tx.tipoRecorrido.findUnique.mockResolvedValue({
+        ...RECORRIDO,
+        id: 2,
+        codigo: 'largo',
+      });
+      const res = await service.emitir(dtoBase({ idPais: 1 }), EJECUTOR);
+      expect(res.tickets[0].numeroTicket).toBe('ERL-0001');
+    });
+
+    it('fuera de las cuevas ignora el recorrido y usa la serie TCK', async () => {
+      const anio = new Date().getFullYear();
+      tx.atraccion.findUnique.mockResolvedValue({
+        ...ATRACCION,
+        id: 2,
+        codigo: 'mariposario',
+        nombre: 'Biblioteca Ambiental',
+      });
+      const res = await service.emitir(
+        dtoBase({ idTipoRecorrido: undefined }),
+        EJECUTOR,
+      );
       expect(res.tickets[0].numeroTicket).toBe(`TCK-${anio}-000001`);
+      expect(tx.ticket.create.mock.calls[0][0].data.idTipoRecorrido).toBeNull();
+    });
+
+    it('en las cuevas exige el recorrido', async () => {
+      await expect(
+        service.emitir(dtoBase({ idTipoRecorrido: undefined }), EJECUTOR),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('no repite folio entre los dos tickets de una misma emisión', async () => {
@@ -595,6 +631,39 @@ describe('TicketsService', () => {
     });
   });
 
+  describe('buscarPorQr', () => {
+    it('un pase de taquilla se busca por lo que imprimió esa taquilla', async () => {
+      prisma.ticket.findFirst.mockResolvedValue({ id: 10 });
+      jest.spyOn(service, 'findOne').mockResolvedValue({ id: 10 } as any);
+
+      await service.buscarPorQr('ERC-0005', 'disp-1');
+
+      expect(prisma.ticket.findFirst.mock.calls[0][0].where).toEqual({
+        folioDispositivo: 'ERC-0005',
+        dispositivoTaquilla: { idDispositivo: 'disp-1' },
+      });
+      expect(service.findOne).toHaveBeenCalledWith(10);
+    });
+
+    it('un pase del servidor se busca por su número oficial', async () => {
+      prisma.ticket.findFirst.mockResolvedValue({ id: 11 });
+      jest.spyOn(service, 'findOne').mockResolvedValue({ id: 11 } as any);
+
+      await service.buscarPorQr('NRC-0003');
+
+      expect(prisma.ticket.findFirst.mock.calls[0][0].where).toEqual({
+        numeroTicket: 'NRC-0003',
+      });
+    });
+
+    it('responde 404 si el QR no corresponde a ningún ticket', async () => {
+      prisma.ticket.findFirst.mockResolvedValue(null);
+      await expect(service.buscarPorQr('ERC-0099', 'disp-1')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
   describe('validar (control de acceso)', () => {
     const NUMERO = 'TCK-2026-000001';
     const FIRMA = firmarNumeroTicket(NUMERO);
@@ -606,11 +675,22 @@ describe('TicketsService', () => {
           EJECUTOR,
         ),
       ).rejects.toThrow(UnauthorizedException);
-      expect(prisma.ticket.findUnique).not.toHaveBeenCalled();
+      expect(prisma.ticket.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('un pase del servidor se busca por su número oficial', async () => {
+      prisma.ticket.findFirst.mockResolvedValue(null);
+      await service
+        .validar({ numeroTicket: NUMERO, firma: FIRMA }, EJECUTOR)
+        .catch(() => undefined);
+
+      expect(prisma.ticket.findFirst.mock.calls[0][0].where).toEqual({
+        numeroTicket: NUMERO,
+      });
     });
 
     it('rechaza un ticket inexistente', async () => {
-      prisma.ticket.findUnique.mockResolvedValue(null);
+      prisma.ticket.findFirst.mockResolvedValue(null);
 
       await expect(
         service.validar({ numeroTicket: NUMERO, firma: FIRMA }, EJECUTOR),
@@ -618,7 +698,7 @@ describe('TicketsService', () => {
     });
 
     it('rechaza un ticket anulado', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: true,
         fechaUso: null,
@@ -630,7 +710,7 @@ describe('TicketsService', () => {
     });
 
     it('acepta el primer uso y lo sella', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -656,7 +736,7 @@ describe('TicketsService', () => {
 
     // El QR existe desde que se genera el link: sin esto se entraría sin pagar.
     it('rechaza el ingreso si el pago con tarjeta sigue pendiente', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -670,7 +750,7 @@ describe('TicketsService', () => {
     });
 
     it('permite el ingreso cuando el pago ya fue confirmado', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -691,7 +771,7 @@ describe('TicketsService', () => {
      * la entrada sin haberse pagado nunca.
      */
     it('rechaza el ingreso si el cobro se cancelo', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -707,7 +787,7 @@ describe('TicketsService', () => {
     });
 
     it('rechaza un ticket sin ninguna fila de pago', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -721,7 +801,7 @@ describe('TicketsService', () => {
     });
 
     it('rechaza si uno de los pagos del pase no esta confirmado', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -737,7 +817,7 @@ describe('TicketsService', () => {
     });
 
     it('un pago anulado no bloquea si queda otro confirmado', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -758,7 +838,7 @@ describe('TicketsService', () => {
     // El codigo lo pinta distinto la pantalla de la puerta: cambiarlo romperia al
     // cliente, asi que el caso pendiente conserva PAGO_PENDIENTE.
     it('conserva el codigo PAGO_PENDIENTE para el pago pendiente', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -778,7 +858,7 @@ describe('TicketsService', () => {
      * por grupo de emision y acople la entrada del visitante a la del guia.
      */
     it('solo mira los pagos del ticket consultado', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: null,
@@ -798,7 +878,7 @@ describe('TicketsService', () => {
     });
 
     it('rechaza el reingreso de un ticket ya usado', async () => {
-      prisma.ticket.findUnique.mockResolvedValue({
+      prisma.ticket.findFirst.mockResolvedValue({
         id: 1,
         anulado: false,
         fechaUso: new Date('2026-08-13T10:00:00Z'),

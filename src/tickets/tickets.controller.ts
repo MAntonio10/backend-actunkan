@@ -19,6 +19,7 @@ import { TicketPdfService } from './ticket-pdf.service';
 import { EmitirTicketDto } from './dto/emitir-ticket.dto';
 import { QueryTicketDto } from './dto/query-ticket.dto';
 import { ValidarTicketDto } from './dto/validar-ticket.dto';
+import { BuscarPorQrDto } from './dto/buscar-por-qr.dto';
 import { EnviarEnlacePagoDto } from './dto/enviar-enlace-pago.dto';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { obtenerEjecutor } from '../common/utils/ejecutor.util';
@@ -59,6 +60,13 @@ export class TicketsController {
   @RequirePermission('EmisionTickets', 'Editar')
   validar(@Body() dto: ValidarTicketDto, @Request() req: any) {
     return this.ticketsService.validar(dto, obtenerEjecutor(req));
+  }
+
+  /** Antes de `@Get(':id')` para que la ruta literal gane. */
+  @Get('por-qr')
+  @RequirePermission('EmisionTickets', 'Ver')
+  buscarPorQr(@Query() query: BuscarPorQrDto) {
+    return this.ticketsService.buscarPorQr(query.numeroTicket, query.dispositivo);
   }
 
   @Get(':id')

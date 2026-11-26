@@ -2,6 +2,7 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsOptional,
   IsPositive,
   Max,
   Min,
@@ -22,6 +23,12 @@ export class ActualizarTarifaDto {
   @IsInt({ message: 'El ID del tipo de visitante debe ser un número entero.' })
   @IsPositive({ message: 'El ID del tipo de visitante debe ser positivo.' })
   idTipoVisitante: number;
+
+  /** Omitido = tarifa general de la atracción, para cualquier recorrido. */
+  @IsOptional()
+  @IsInt({ message: 'El ID del tipo de recorrido debe ser un número entero.' })
+  @IsPositive({ message: 'El ID del tipo de recorrido debe ser positivo.' })
+  idTipoRecorrido?: number;
 
   @IsNotEmpty({ message: 'El precio es obligatorio.' })
   @IsNumber(

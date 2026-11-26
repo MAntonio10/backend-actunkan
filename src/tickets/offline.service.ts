@@ -28,6 +28,8 @@ import {
   TicketsService,
   TIPO_TICKET_GUIA,
   TIPO_TICKET_VISITANTE,
+  SERIES_CUEVAS,
+  prefijoTicket,
 } from './tickets.service';
 import { conciliarLotesVencidos } from './conciliar-vencidos.util';
 import { ConciliarLoteDto, CrearLoteOfflineDto } from './dto/lote-offline.dto';
@@ -472,8 +474,12 @@ export class OfflineService {
        * era la creación del lote, del mismo día.
        */
       fechaMinima: aInstanteReal(new Date(apertura.fechaCreacion)),
-      tomarFolio: (tx: any, numeroTicket: string, firma?: string) =>
-        this.tomarFolioFirmado(tx, taquilla, numeroTicket, firma),
+      tomarFolio: (
+        tx: any,
+        numeroTicket: string,
+        firma?: string,
+        secuencia?: number,
+      ) => this.tomarFolioFirmado(tx, taquilla, numeroTicket, firma, secuencia),
       /**
        * Acá no hay nada que sellar, y por eso esto existe.
        *
@@ -501,8 +507,12 @@ export class OfflineService {
     taquilla: any,
     numeroTicket: string,
     firma?: string,
+    secuencia?: number,
   ) {
-    const correlativo = this.validarFormatoFolio(numeroTicket, taquilla.serie);
+    this.validarFormatoFolio(numeroTicket);
+    // El conteo de folios de la taquilla viaja aparte: el número impreso es de la
+    // serie oficial y ya no lo lleva.
+    const correlativo = secuencia ?? 0;
 
     if (
       !verificarFirmaDispositivo(numeroTicket, firma, taquilla.llavePublica)
@@ -515,7 +525,9 @@ export class OfflineService {
 
     // Mismo dinero cobrado dos veces con el mismo folio: hay que revisarlo a mano,
     // igual que en el modo por lote.
-    const yaExiste = await tx.ticket.findUnique({ where: { numeroTicket } });
+    const yaExiste = await tx.ticket.findFirst({
+      where: { idDispositivoTaquilla: taquilla.id, folioDispositivo: numeroTicket },
+    });
     if (yaExiste) {
       throw this.rechazo(
         'FOLIO_YA_EMITIDO',
@@ -550,41 +562,25 @@ export class OfflineService {
   }
 
   /**
-   * Comprueba que el folio tenga la forma exacta y devuelve su correlativo.
+   * Comprueba que el número impreso tenga la nomenclatura oficial: `ERC-0005` en
+   * las cuevas o `TCK-2026-000045` en lo demás. El número en sí no se valida acá:
+   * lo decide el servidor al asignar (ver `asignarNumeroTicket`).
    *
-   * No alcanza con mirar que contenga la serie. El dispositivo numera solo, con su
-   * propio reloj, así que una tablet con la fecha mal puesta produciría folios de
-   * otro año —`TCK-D03-2027-000001` en pleno 2026— y nadie lo notaría hasta que
-   * alguien buscara esa venta por fecha y no apareciera. El año se acota al actual
-   * y al anterior: lo segundo es necesario porque una venta del 31 de diciembre
-   * puede subirse el 1 de enero, y esa sí es legítima.
+   * Se usa `[0-9]` y no la clase de dígito con barra: dentro de un template literal
+   * la barra simple se pierde y el patrón termina buscando la letra "d".
    */
-  private validarFormatoFolio(numeroTicket: string, serie: string): number {
-    const prefijo = (process.env.TICKET_SERIE || 'TCK').toUpperCase();
-    // Se usa `[0-9]` y no `\d` a propósito: dentro de un template literal la barra
-    // simple se pierde y el patrón termina buscando la letra 'd' en vez de un
-    // dígito. Compila, corre, y rechaza todo folio legítimo.
-    const patron = new RegExp(`^${prefijo}-${serie}-([0-9]{4})-([0-9]{6})$`);
-    const coincidencia = patron.exec(numeroTicket);
+  private validarFormatoFolio(numeroTicket: string): void {
+    const prefijo = prefijoTicket();
+    const patron = new RegExp(
+      `^((${SERIES_CUEVAS.join('|')})-[0-9]{4,}|${prefijo}-[0-9]{4}-[0-9]{6,})$`,
+    );
 
-    if (!coincidencia) {
+    if (!patron.test(numeroTicket)) {
       throw this.rechazo(
         'FOLIO_DE_OTRA_SERIE',
-        `El folio ${numeroTicket} no tiene la forma ${prefijo}-${serie}-AAAA-NNNNNN de esta taquilla.`,
+        `El folio ${numeroTicket} no tiene la nomenclatura oficial (ERC-0001 o ${prefijo}-AAAA-NNNNNN).`,
       );
     }
-
-    const anio = Number(coincidencia[1]);
-    const actual = anioDeNegocio();
-
-    if (anio !== actual && anio !== actual - 1) {
-      throw this.rechazo(
-        'FOLIO_DE_OTRA_SERIE',
-        `El folio ${numeroTicket} está numerado en el año ${anio}. Revise la fecha del dispositivo.`,
-      );
-    }
-
-    return Number(coincidencia[2]);
   }
 
   /**
@@ -657,10 +653,8 @@ export class OfflineService {
     descarte: any,
     ejecutor: EjecutorInfo,
   ) {
-    const correlativo = this.validarFormatoFolio(
-      descarte.numeroTicket,
-      taquilla.serie,
-    );
+    this.validarFormatoFolio(descarte.numeroTicket);
+    const correlativo = descarte.secuencia ?? 0;
 
     // La firma prueba que ese folio salió de esta taquilla. Sin comprobarla, un
     // equipo podría declarar como descartados folios de otro y ensuciarle el cuadre.
@@ -680,8 +674,11 @@ export class OfflineService {
     return this.prisma.$transaction(async (tx) => {
       // Un folio que ya es ticket no se puede declarar descartado: sería borrar del
       // cuadre una venta que sí entró.
-      const existe = await tx.ticket.findUnique({
-        where: { numeroTicket: descarte.numeroTicket },
+      const existe = await tx.ticket.findFirst({
+        where: {
+          idDispositivoTaquilla: taquilla.id,
+          folioDispositivo: descarte.numeroTicket,
+        },
       });
 
       if (existe) {
@@ -694,7 +691,12 @@ export class OfflineService {
       // Reintentar la declaración tras un timeout ambiguo no puede duplicar el
       // registro ni contar dos veces el folio como rendido.
       const yaDeclarado = await tx.descarteOffline.findUnique({
-        where: { numeroTicket: descarte.numeroTicket },
+        where: {
+          idDispositivoTaquilla_numeroTicket: {
+            idDispositivoTaquilla: taquilla.id,
+            numeroTicket: descarte.numeroTicket,
+          },
+        },
       });
 
       if (yaDeclarado) {
@@ -820,12 +822,15 @@ export class OfflineService {
           tx,
           venta.numeroTicket,
           venta.firma,
+          venta.secuencia,
         );
+        // El guía usa el folio siguiente de la taquilla: se reservan juntos.
         const folioGuia = venta.numeroTicketGuia
           ? await contexto.tomarFolio(
               tx,
               venta.numeroTicketGuia,
               venta.firmaGuia,
+              venta.secuencia ? venta.secuencia + 1 : undefined,
             )
           : null;
 
@@ -910,6 +915,30 @@ export class OfflineService {
 
         const ahora = getFechaUTC6();
 
+        /**
+         * La taquilla imprimió el número oficial que creía siguiente. El servidor
+         * lo respeta si sigue libre y, si otro equipo ya lo usó, le da el
+         * siguiente: es el único que conoce el último emitido, así que no puede
+         * haber dos iguales. Lo impreso queda en `folioDispositivo` (interno)
+         * porque es lo que lleva el QR. Los lotes (modelo viejo) conservan el suyo.
+         */
+        const numerar = async (
+          tipoTicket: string,
+          folio: { numeroTicket: string },
+        ) =>
+          contexto.idDispositivoTaquilla
+            ? {
+                numeroTicket: await this.ticketsService.asignarNumeroTicket(
+                  tx,
+                  tipoTicket,
+                  origen,
+                  tipoRecorrido,
+                  folio.numeroTicket,
+                ),
+                folioDispositivo: folio.numeroTicket,
+              }
+            : { numeroTicket: folio.numeroTicket };
+
         const grupo = await tx.grupoEmision.create({
           data: {
             idUsuario: ejecutor.id,
@@ -923,7 +952,7 @@ export class OfflineService {
 
         const datosComunes = {
           idGrupoEmision: grupo.id,
-          idTipoRecorrido: tipoRecorrido.id,
+          idTipoRecorrido: tipoRecorrido?.id ?? null,
           idAperturaCaja: contexto.idAperturaCaja,
           idUsuario: ejecutor.id,
           idAtraccion: atraccion.id,
@@ -942,7 +971,7 @@ export class OfflineService {
           data: {
             ...datosComunes,
             idLocal: venta.idLocal,
-            numeroTicket: folioVisitante.numeroTicket,
+            ...(await numerar(TIPO_TICKET_VISITANTE, folioVisitante)),
             tipoTicket: TIPO_TICKET_VISITANTE,
             nombre: venta.nombreGrupo,
             cantidadPersonas: totalPersonas,
@@ -976,7 +1005,7 @@ export class OfflineService {
               ...datosComunes,
               // El idLocal identifica la venta, y va en el ticket del visitante.
               // Repetirlo acá chocaría con el índice único.
-              numeroTicket: folioGuia.numeroTicket,
+              ...(await numerar(TIPO_TICKET_GUIA, folioGuia)),
               tipoTicket: TIPO_TICKET_GUIA,
               nombre: guia.nombre,
               cantidadPersonas: 1,
@@ -1011,7 +1040,7 @@ export class OfflineService {
           modulo: MODULO_BITACORA,
           descripcion:
             `Recaudación OFFLINE de ${contexto.etiqueta} sincronizada: ` +
-            `${tickets.map((t) => t.numeroTicket).join(', ')} para '${venta.nombreGrupo}'. ` +
+            `${tickets.map((t) => (t.folioDispositivo && t.folioDispositivo !== t.numeroTicket ? `${t.numeroTicket} (impreso como ${t.folioDispositivo}, ya usado por otro equipo)` : t.numeroTicket)).join(', ')} para '${venta.nombreGrupo}'. ` +
             `Vendida ${getFechaUTC6(fechaEmision).toISOString()}, cobrada ${montoCobrado.toString()}` +
             (folioGuia
               ? ` (visitante ${cobradoVisitante} + guía ${cobradoGuia})`

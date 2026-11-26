@@ -46,7 +46,7 @@ export const FILTRO_ATRACCION: EsquemaFiltro = {
   clave: 'atraccion',
   etiqueta: 'Atracción',
   tipo: 'atraccion',
-  descripcion: 'Atracción visitada: cuevas o mariposario.',
+  descripcion: 'Atracción visitada: cuevas o biblioteca ambiental (código mariposario).',
 };
 
 export const FILTRO_ORIGEN: EsquemaFiltro = {

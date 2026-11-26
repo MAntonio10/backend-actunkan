@@ -16,7 +16,10 @@ import {
 } from '../common/utils/paginacion.util';
 import { anioDeNegocio, getFechaUTC6 } from '../common/utils/date.util';
 import { urlCancelado, urlExito } from '../common/utils/urls.util';
-import { generarCorrelativo } from '../common/utils/correlativo.util';
+import {
+  generarCorrelativo,
+  generarCorrelativoContinuo,
+} from '../common/utils/correlativo.util';
 import {
   construirQrDeTicket,
   firmarNumeroTicket,
@@ -40,6 +43,22 @@ import { ValidarTicketDto } from './dto/validar-ticket.dto';
 
 /** Códigos de catálogo sobre los que se apoyan las reglas de negocio. */
 export const ORIGEN_EXTRANJERO = 'extranjero';
+/** Única atracción con recorrido corto/largo; en las demás no aplica. */
+export const ATRACCION_CON_RECORRIDO = 'cuevas';
+export const RECORRIDO_LARGO = 'largo';
+
+/** Series del ticket de visitante en las cuevas, cada una con su contador. */
+export const SERIES_CUEVAS = ['ERC', 'ERL', 'NRC', 'NRL'] as const;
+
+/** Prefijo del folio fuera de las cuevas (`TCK-2026-000001`). */
+export function prefijoTicket() {
+  return (process.env.TICKET_SERIE || 'TCK').toUpperCase();
+}
+
+/** E/N por origen + R + C/L por recorrido: `ERC`, `NRL`... */
+export function serieCuevas(codigoOrigen: string, codigoRecorrido: string) {
+  return `${codigoOrigen === ORIGEN_EXTRANJERO ? 'E' : 'N'}R${codigoRecorrido === RECORRIDO_LARGO ? 'L' : 'C'}`;
+}
 export const CATEGORIA_NINO_MENOR = 'nino_menor';
 export const CATEGORIA_CENTRO_EDUCATIVO = 'centro_educativo';
 
@@ -111,11 +130,45 @@ export class TicketsService {
   }
 
   /**
-   * Folio correlativo. El contador es numérico, pero el folio que se persiste es
-   * siempre texto: la serie es alfanumérica y configurable (TICKET_SERIE).
+   * Folio oficial, el mismo con o sin conexión: visitante de las cuevas en su
+   * serie de origen y recorrido (`ERC-0001`); lo demás y el guía, `TCK-AAAA-…`.
+   *
+   * `propuesto` es el número que una taquilla ya imprimió sin conexión: se
+   * respeta si sigue libre y es de la serie que corresponde a la venta; si no,
+   * se da el siguiente. Requiere transacción Serializable.
    */
-  private async generarNumeroTicket(tx: any, anio: number): Promise<string> {
-    return generarCorrelativo(tx, process.env.TICKET_SERIE || 'TCK', anio);
+  async asignarNumeroTicket(
+    tx: any,
+    tipoTicket: string,
+    origen: { codigo: string },
+    tipoRecorrido: { codigo: string } | null,
+    propuesto?: string,
+  ): Promise<string> {
+    const numeroPropuesto = (patron: RegExp) => {
+      const coincidencia = propuesto ? patron.exec(propuesto) : null;
+      return coincidencia ? Number(coincidencia[1]) : undefined;
+    };
+
+    if (tipoTicket === TIPO_TICKET_VISITANTE && tipoRecorrido) {
+      const serie = serieCuevas(origen.codigo, tipoRecorrido.codigo);
+      return generarCorrelativoContinuo(
+        tx,
+        serie,
+        4,
+        numeroPropuesto(new RegExp(`^${serie}-([0-9]+)$`)),
+      );
+    }
+
+    // El año del folio es el de Guatemala, no el que lea el proceso.
+    const anio = anioDeNegocio();
+    const prefijo = prefijoTicket();
+    return generarCorrelativo(
+      tx,
+      prefijo,
+      anio,
+      6,
+      numeroPropuesto(new RegExp(`^${prefijo}-${anio}-([0-9]+)$`)),
+    );
   }
 
   /**
@@ -129,6 +182,7 @@ export class TicketsService {
     tx: any,
     idAtraccion: number,
     idOrigen: number,
+    idTipoRecorrido: number | null,
     tipoVisitante: { id: number; codigo: string; nombre: string },
     fecha: Date = new Date(),
   ): Promise<Prisma.Decimal> {
@@ -139,7 +193,7 @@ export class TicketsService {
 
     const tarifa = await resolverTarifaEn(
       tx,
-      { idAtraccion, idOrigen, idTipoVisitante: tipoVisitante.id },
+      { idAtraccion, idOrigen, idTipoVisitante: tipoVisitante.id, idTipoRecorrido },
       fecha,
     );
 
@@ -325,6 +379,7 @@ export class TicketsService {
           idAtraccion: true,
           idOrigen: true,
           idTipoVisitante: true,
+          idTipoRecorrido: true,
           precio: true,
         },
       }),
@@ -425,10 +480,9 @@ export class TicketsService {
     dto: EmitirTicketDto,
     fecha: Date = new Date(),
   ) {
-    const [atraccion, origen, tipoRecorrido, opcionPago] = await Promise.all([
+    const [atraccion, origen, opcionPago] = await Promise.all([
       tx.atraccion.findUnique({ where: { id: dto.idAtraccion } }),
       tx.origenVisitante.findUnique({ where: { id: dto.idOrigen } }),
-      tx.tipoRecorrido.findUnique({ where: { id: dto.idTipoRecorrido } }),
       tx.opcionPago.findUnique({ where: { id: dto.idOpcionPago } }),
     ]);
 
@@ -442,10 +496,22 @@ export class TicketsService {
         'El origen de visitante indicado no existe o está anulado.',
       );
     }
-    if (!tipoRecorrido || tipoRecorrido.anulado) {
-      throw new BadRequestException(
-        'El tipo de recorrido indicado no existe o está anulado.',
-      );
+    // Fuera de las cuevas el recorrido no aplica: se ignora aunque venga.
+    let tipoRecorrido: any = null;
+    if (atraccion.codigo === ATRACCION_CON_RECORRIDO) {
+      if (!dto.idTipoRecorrido) {
+        throw new BadRequestException(
+          'Debe indicar el tipo de recorrido para el acceso a las cuevas.',
+        );
+      }
+      tipoRecorrido = await tx.tipoRecorrido.findUnique({
+        where: { id: dto.idTipoRecorrido },
+      });
+      if (!tipoRecorrido || tipoRecorrido.anulado) {
+        throw new BadRequestException(
+          'El tipo de recorrido indicado no existe o está anulado.',
+        );
+      }
     }
     if (!opcionPago || opcionPago.anulado) {
       throw new BadRequestException(
@@ -510,6 +576,7 @@ export class TicketsService {
         tx,
         atraccion.id,
         origen.id,
+        tipoRecorrido?.id ?? null,
         tipoVisitante,
         fecha,
       );
@@ -567,8 +634,6 @@ export class TicketsService {
         } = await this.prepararEmision(tx, dto);
 
         const ahora = getFechaUTC6();
-        // El año del folio es el de Guatemala, no el que lea el proceso.
-        const anio = anioDeNegocio();
         const guia = await this.resolverGuia(tx, dto, ahora);
 
         // Con tarjeta esto llama a la pasarela desde dentro de la transacción.
@@ -590,7 +655,7 @@ export class TicketsService {
 
         const datosComunes = {
           idGrupoEmision: grupo.id,
-          idTipoRecorrido: tipoRecorrido.id,
+          idTipoRecorrido: tipoRecorrido?.id ?? null,
           idAperturaCaja: cajaActual.id,
           idUsuario: ejecutor.id,
           idAtraccion: atraccion.id,
@@ -602,7 +667,12 @@ export class TicketsService {
         };
 
         // --- Ticket del visitante ---
-        const numeroVisitante = await this.generarNumeroTicket(tx, anio);
+        const numeroVisitante = await this.asignarNumeroTicket(
+          tx,
+          TIPO_TICKET_VISITANTE,
+          origen,
+          tipoRecorrido,
+        );
         const ticketVisitante = await tx.ticket.create({
           data: {
             ...datosComunes,
@@ -652,7 +722,12 @@ export class TicketsService {
           }
 
           const montoGuia = new Prisma.Decimal(tarifaGuia.precio);
-          const numeroGuia = await this.generarNumeroTicket(tx, anio);
+          const numeroGuia = await this.asignarNumeroTicket(
+            tx,
+            TIPO_TICKET_GUIA,
+            origen,
+            tipoRecorrido,
+          );
 
           const ticketGuia = await tx.ticket.create({
             data: {
@@ -748,6 +823,7 @@ export class TicketsService {
       where.OR = [
         { nombre: { contains: buscar } },
         { numeroTicket: { contains: buscar } },
+        { folioDispositivo: { contains: buscar } },
         { guia: { nombre: { contains: buscar } } },
       ];
     }
@@ -821,6 +897,32 @@ export class TicketsService {
    *   todavía no está confirmado. Sin esto, la subida offline no podría devolver
    *   el ticket que acaba de insertar dentro de su propia transacción.
    */
+  /**
+   * El ticket real detrás de un QR, aunque el papel diga otro número: si dos
+   * taquillas imprimieron el mismo sin conexión, el servidor le dio a una el
+   * siguiente. Con `dispositivo` se busca lo que imprimió ESA taquilla; sin él,
+   * es un pase del servidor y su número es el oficial.
+   */
+  async buscarPorQr(numeroTicket: string, dispositivo?: string) {
+    const encontrado = await this.prisma.ticket.findFirst({
+      where: dispositivo
+        ? {
+            folioDispositivo: numeroTicket,
+            dispositivoTaquilla: { idDispositivo: dispositivo },
+          }
+        : { numeroTicket },
+      select: { id: true },
+    });
+
+    if (!encontrado) {
+      throw new NotFoundException(
+        `No hay ningún ticket registrado para el QR ${numeroTicket}. Si se vendió sin conexión, puede que aún no se haya sincronizado.`,
+      );
+    }
+
+    return this.findOne(encontrado.id);
+  }
+
   async findOne(id: number, cliente?: any) {
     const ticket = await (cliente ?? this.prisma).ticket.findUnique({
       where: { id },
@@ -961,26 +1063,16 @@ export class TicketsService {
     // el emitido sin conexión lo firma la propia taquilla con su llave privada, y se
     // comprueba con la pública que dejó registrada.
     //
-    // Cuál aplicar NO depende solo de que venga `dispositivo`: el folio ya trae la
-    // serie de quien lo emitió, así que se deduce de ahí cuando el campo falta. Sin
-    // esto, un cliente que olvide mandarlo recibe una verificación HMAC que nunca
-    // puede pasar, y el rechazo se confunde con un pase inválido — el mismo fallo
-    // silencioso que se lleva por delante el sello de uso de una venta legítima.
-    const serieDelFolio = /^[^-]+-(D[0-9]{2,})-[0-9]{4}-[0-9]{6}$/.exec(
-      dto.numeroTicket,
-    )?.[1];
-
+    // El pase de taquilla lleva el número oficial (ERC-0005), igual que uno del
+    // servidor, así que el folio ya no dice quién lo emitió: lo dice `dispositivo`,
+    // que el QR de taquilla trae siempre.
     const taquilla = dto.dispositivo
       ? await this.prisma.dispositivoTaquilla.findUnique({
           where: { idDispositivo: dto.dispositivo },
         })
-      : serieDelFolio
-        ? await this.prisma.dispositivoTaquilla.findFirst({
-            where: { serie: serieDelFolio },
-          })
-        : null;
+      : null;
 
-    if (dto.dispositivo || serieDelFolio) {
+    if (dto.dispositivo) {
       if (!taquilla) {
         await registrarIntento('RECHAZADO - dispositivo emisor desconocido');
         throw new UnauthorizedException(
@@ -996,18 +1088,6 @@ export class TicketsService {
         );
         throw new UnauthorizedException(
           'El dispositivo que emitió este pase fue dado de baja. Consulte en taquilla.',
-        );
-      }
-
-      // Cada taquilla solo puede numerar en SU serie. Sin esta comprobación, un
-      // equipo con su llave podría firmar folios de la serie de otro y ensuciar
-      // una numeración que no le corresponde.
-      if (serieDelFolio !== taquilla.serie) {
-        await registrarIntento(
-          `RECHAZADO - folio ajeno a la serie ${taquilla.serie} del dispositivo`,
-        );
-        throw new UnauthorizedException(
-          'El código QR no es válido o fue alterado.',
         );
       }
 
@@ -1030,8 +1110,16 @@ export class TicketsService {
       );
     }
 
-    const ticket = await this.prisma.ticket.findUnique({
-      where: { numeroTicket: dto.numeroTicket },
+    // El pase de taquilla se busca por lo que imprimió ESA taquilla: dos equipos
+    // sin conexión pudieron imprimir el mismo número, y el servidor le dio a uno
+    // el siguiente al sincronizar.
+    const ticket = await this.prisma.ticket.findFirst({
+      where: taquilla
+        ? {
+            idDispositivoTaquilla: taquilla.id,
+            folioDispositivo: dto.numeroTicket,
+          }
+        : { numeroTicket: dto.numeroTicket },
       include: INCLUDE_TICKET,
     });
 

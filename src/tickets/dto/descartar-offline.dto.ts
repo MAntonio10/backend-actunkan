@@ -66,6 +66,12 @@ export class DescarteOfflineDto {
   @IsString({ message: 'El motivo debe ser una cadena de texto.' })
   @MaxLength(255, { message: 'El motivo no puede exceder 255 caracteres.' })
   motivo?: string;
+
+  /** Conteo propio de la taquilla para ese folio (ver `VentaOfflineDto.secuencia`). */
+  @IsOptional()
+  @IsInt({ message: 'La secuencia debe ser un número entero.' })
+  @IsPositive({ message: 'La secuencia debe ser positiva.' })
+  secuencia?: number;
 }
 
 /**

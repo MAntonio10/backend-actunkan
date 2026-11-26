@@ -35,7 +35,8 @@ const ESTADOS_CAJA = ['Abierta', 'Cerrada'];
 
 const ATRACCIONES = [
   { codigo: 'cuevas', nombre: 'Cuevas Actun Kan' },
-  { codigo: 'mariposario', nombre: 'Mariposario' },
+  // El código se conserva: es la clave estable que usa el código.
+  { codigo: 'mariposario', nombre: 'Biblioteca Ambiental' },
 ];
 
 const ORIGENES = [
@@ -72,6 +73,12 @@ const TARIFAS: Record<string, Record<string, number>> = {
   extranjero: { adulto: 25, nino: 25, nino_menor: 0, visitante_especial: 0 },
 };
 
+/** Precio del adulto en las cuevas según el recorrido. El resto de categorías usa la general. */
+const TARIFAS_CUEVAS_POR_RECORRIDO: Record<string, Record<string, number>> = {
+  nacional: { corto: 25, largo: 35 },
+  extranjero: { corto: 35, largo: 45 },
+};
+
 const PRECIO_TICKET_GUIA = 15;
 
 /**
@@ -88,6 +95,7 @@ const MODULOS: Array<{ nombre: string; acciones: string[]; padre?: string }> = [
   { nombre: 'Usuarios', acciones: ['Ver', 'Crear', 'Editar', 'Anular'] },
   { nombre: 'Puestos', acciones: ['Ver', 'Crear', 'Editar', 'Anular'] },
   { nombre: 'Bitacora', acciones: ['Ver'] },
+  { nombre: 'Configuracion', acciones: ['Ver', 'Editar'] },
 ];
 
 const PUESTO_ADMIN = 'Administrador';
@@ -135,6 +143,11 @@ async function sembrarCatalogos(ahora: Date) {
   console.log(`Países: ${PAISES.length} revisados, ${paisesCreados} creados.`);
 
   const atracciones = await sembrarCatalogoPorCodigo(prisma.atraccion, 'Atracciones', ATRACCIONES, ahora);
+  // Renombre único: solo toca la fila si conserva el nombre viejo.
+  await prisma.atraccion.updateMany({
+    where: { codigo: 'mariposario', nombre: 'Mariposario' },
+    data: { nombre: 'Biblioteca Ambiental', fechaActualizacion: ahora },
+  });
   const origenes = await sembrarCatalogoPorCodigo(prisma.origenVisitante, 'Orígenes de visitante', ORIGENES, ahora);
   const tiposVisitante = await sembrarCatalogoPorCodigo(
     prisma.tipoVisitante,
@@ -183,7 +196,7 @@ async function sembrarCatalogos(ahora: Date) {
       for (const [codigoTipo, precio] of Object.entries(precios)) {
         const idTipoVisitante = tiposVisitante[codigoTipo];
         const vigente = await prisma.tarifa.findFirst({
-          where: { idAtraccion, idOrigen, idTipoVisitante, vigenteHasta: null },
+          where: { idAtraccion, idOrigen, idTipoVisitante, idTipoRecorrido: null, vigenteHasta: null },
         });
 
         if (!vigente) {
@@ -200,6 +213,22 @@ async function sembrarCatalogos(ahora: Date) {
           });
           tarifasCreadas++;
         }
+      }
+    }
+  }
+  for (const [codigoOrigen, precios] of Object.entries(TARIFAS_CUEVAS_POR_RECORRIDO)) {
+    for (const [codigoRecorrido, precio] of Object.entries(precios)) {
+      const clave = {
+        idAtraccion: atracciones.cuevas,
+        idOrigen: origenes[codigoOrigen],
+        idTipoVisitante: tiposVisitante.adulto,
+        idTipoRecorrido: tiposRecorrido[codigoRecorrido],
+      };
+      if (!(await prisma.tarifa.findFirst({ where: { ...clave, vigenteHasta: null } }))) {
+        await prisma.tarifa.create({
+          data: { ...clave, precio, vigenteDesde: ahora, fechaCreacion: ahora, fechaActualizacion: ahora },
+        });
+        tarifasCreadas++;
       }
     }
   }

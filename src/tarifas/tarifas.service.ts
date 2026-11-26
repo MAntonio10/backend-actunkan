@@ -34,6 +34,7 @@ const INCLUDE_TARIFA = {
   atraccion: { select: { id: true, codigo: true, nombre: true } },
   origen: { select: { id: true, codigo: true, nombre: true } },
   tipoVisitante: { select: { id: true, codigo: true, nombre: true } },
+  tipoRecorrido: { select: { id: true, codigo: true, nombre: true } },
 };
 
 @Injectable()
@@ -135,6 +136,18 @@ export class TarifasService {
         );
       }
 
+      const idTipoRecorrido = dto.idTipoRecorrido ?? null;
+      if (idTipoRecorrido) {
+        const recorrido = await tx.tipoRecorrido.findUnique({
+          where: { id: idTipoRecorrido },
+        });
+        if (!recorrido || recorrido.anulado) {
+          throw new BadRequestException(
+            'El tipo de recorrido no existe o está anulado.',
+          );
+        }
+      }
+
       const ahora = getFechaUTC6();
 
       const vigente = await tx.tarifa.findFirst({
@@ -142,6 +155,7 @@ export class TarifasService {
           idAtraccion: dto.idAtraccion,
           idOrigen: dto.idOrigen,
           idTipoVisitante: dto.idTipoVisitante,
+          idTipoRecorrido,
           vigenteHasta: null,
         },
       });
@@ -158,6 +172,7 @@ export class TarifasService {
           idAtraccion: dto.idAtraccion,
           idOrigen: dto.idOrigen,
           idTipoVisitante: dto.idTipoVisitante,
+          idTipoRecorrido,
           precio: new Prisma.Decimal(dto.precio),
           vigenteDesde: ahora,
           fechaCreacion: ahora,
@@ -173,7 +188,7 @@ export class TarifasService {
         modulo: 'Tarifas',
         descripcion:
           `Tarifa de '${nueva.tipoVisitante.nombre}' en '${nueva.atraccion.nombre}' ` +
-          `(${nueva.origen.nombre}): ${vigente ? vigente.precio.toString() : 'sin tarifa previa'} -> ${dto.precio}.`,
+          `(${nueva.origen.nombre}${nueva.tipoRecorrido ? `, ${nueva.tipoRecorrido.nombre}` : ''}): ${vigente ? vigente.precio.toString() : 'sin tarifa previa'} -> ${dto.precio}.`,
       });
 
       return nueva;

@@ -7,10 +7,12 @@ import {
 } from '@nestjs/common';
 import { createPublicKey } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { ANIO_SERIE_CONTINUA } from '../common/utils/correlativo.util';
+import { prefijoTicket, SERIES_CUEVAS } from '../tickets/tickets.service';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { CajasService } from '../cajas/cajas.service';
 import { EjecutorInfo } from '../common/utils/ejecutor.util';
-import { getFechaUTC6 } from '../common/utils/date.util';
+import { anioDeNegocio, getFechaUTC6 } from '../common/utils/date.util';
 import { RegistrarDispositivoDto } from './dto/registrar-dispositivo.dto';
 
 const MODULO_BITACORA = 'Sincronizacion';
@@ -93,6 +95,26 @@ export class DispositivosService {
    * Devuelve la caja junto con la serie porque el dispositivo igual la necesita para
    * trabajar, y así no hay un segundo viaje que pueda fallar cuando ya no haya red.
    */
+  /** `{ ERC: 4, NRC: 10, 'TCK-2026': 45 }`: último número emitido por serie. */
+  private async ultimosNumeros(tx: any): Promise<Record<string, number>> {
+    const anio = anioDeNegocio();
+    const filas: Array<{ serie: string; anio: number; ultimoNumero: number }> =
+      await tx.correlativo.findMany({
+        where: {
+          OR: [
+            { serie: { in: [...SERIES_CUEVAS] }, anio: ANIO_SERIE_CONTINUA },
+            { serie: prefijoTicket(), anio },
+          ],
+        },
+      });
+    return Object.fromEntries(
+      filas.map((f) => [
+        f.anio === ANIO_SERIE_CONTINUA ? f.serie : `${f.serie}-${f.anio}`,
+        f.ultimoNumero,
+      ]),
+    );
+  }
+
   async registrar(dto: RegistrarDispositivoDto, ejecutor?: EjecutorInfo) {
     this.validarLlave(dto.llavePublica);
 
@@ -166,6 +188,10 @@ export class DispositivosService {
         serie: dispositivo.serie,
         ultimoCorrelativo: dispositivo.ultimoCorrelativo,
         revocado: dispositivo.revocado,
+        // Último número oficial de cada serie, para que la taquilla imprima sin
+        // conexión el que sigue (ERC-0005). Si otro equipo lo usa antes, el
+        // servidor le asigna el siguiente al sincronizar.
+        correlativos: await this.ultimosNumeros(tx),
         // La caja del turno, para que el equipo no tenga que pedirla aparte.
         caja: { id: caja.id, fechaCreacion: caja.fechaCreacion },
       };

@@ -35,6 +35,8 @@ interface ClaveTarifa {
   idAtraccion: number;
   idOrigen: number;
   idTipoVisitante: number;
+  /** Null o ausente = venta sin recorrido (fuera de las cuevas). */
+  idTipoRecorrido?: number | null;
 }
 
 /** Condición de vigencia, en el espacio de fechas que usa la base. */
@@ -58,19 +60,28 @@ export async function resolverTarifaEn(
   fecha: Date = new Date(),
 ): Promise<any | null> {
   const enBase = getFechaUTC6(fecha);
+  const buscar = (idTipoRecorrido: number | null) =>
+    tx.tarifa.findFirst({
+      where: {
+        idAtraccion: clave.idAtraccion,
+        idOrigen: clave.idOrigen,
+        idTipoVisitante: clave.idTipoVisitante,
+        idTipoRecorrido,
+        anulado: false,
+        ...ventanaVigente(enBase),
+      },
+      // Si por un error de datos hubiera ventanas superpuestas, gana la más
+      // reciente que ya había empezado. Determinista, nunca al azar.
+      orderBy: { vigenteDesde: 'desc' },
+    });
 
-  return tx.tarifa.findFirst({
-    where: {
-      idAtraccion: clave.idAtraccion,
-      idOrigen: clave.idOrigen,
-      idTipoVisitante: clave.idTipoVisitante,
-      anulado: false,
-      ...ventanaVigente(enBase),
-    },
-    // Si por un error de datos hubiera ventanas superpuestas, gana la más
-    // reciente que ya había empezado. Determinista, nunca al azar.
-    orderBy: { vigenteDesde: 'desc' },
-  });
+  // La tarifa del recorrido gana; sin ella rige la general de la atracción,
+  // así una categoría sin precio por recorrido (niños) sigue vendiéndose.
+  if (clave.idTipoRecorrido) {
+    const delRecorrido = await buscar(clave.idTipoRecorrido);
+    if (delRecorrido) return delRecorrido;
+  }
+  return buscar(null);
 }
 
 /**

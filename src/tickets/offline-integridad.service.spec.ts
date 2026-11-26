@@ -9,7 +9,7 @@ const EJECUTOR = { id: 3, email: 'taquilla@test.com' };
 const SERIE = 'D03';
 const ANIO = new Date().getFullYear();
 const folioDe = (n: number) =>
-  `TCK-${SERIE}-${ANIO}-${String(n).padStart(6, '0')}`;
+  `NRC-${String(n).padStart(4, '0')}`;
 
 async function crearTaquilla() {
   const par = await webcrypto.subtle.generateKey(
@@ -113,7 +113,7 @@ describe('OfflineService · integridad al sincronizar', () => {
    */
   it('una venta rechazada no arrastra a las demás', async () => {
     const buena1 = await venta(1);
-    const mala = await venta(2, { numeroTicket: 'TCK-D09-2026-000001' }); // serie ajena
+    const mala = await venta(2, { numeroTicket: 'XRC-0001' }); // serie que no existe
     const buena2 = await venta(3);
 
     (service as any).ticketsService = {
@@ -155,8 +155,8 @@ describe('OfflineService · integridad al sincronizar', () => {
 
   it('el fallo del segundo folio de una venta con guía cancela la venta entera', async () => {
     const conGuia = await venta(1, {
-      numeroTicketGuia: 'TCK-D09-2026-000002', // serie ajena: revienta el segundo folio
-      firmaGuia: await taquilla.firmar('TCK-D09-2026-000002'),
+      numeroTicketGuia: 'XRC-0002', // serie que no existe: revienta el segundo folio
+      firmaGuia: await taquilla.firmar('XRC-0002'),
     });
 
     const res = await subir([conGuia]);

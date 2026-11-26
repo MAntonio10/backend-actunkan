@@ -158,6 +158,8 @@ export function construirPayloadQrDispositivo(
  */
 export function construirQrDeTicket(ticket: {
   numeroTicket: string;
+  /** La firma de la taquilla es sobre este folio, no sobre el oficial. */
+  folioDispositivo?: string | null;
   qrFirma: string;
   dispositivoTaquilla?: { idDispositivo: string } | null;
 }): string {
@@ -165,7 +167,7 @@ export function construirQrDeTicket(ticket: {
 
   return idDispositivo
     ? construirPayloadQrDispositivo(
-        ticket.numeroTicket,
+        ticket.folioDispositivo ?? ticket.numeroTicket,
         ticket.qrFirma,
         idDispositivo,
       )

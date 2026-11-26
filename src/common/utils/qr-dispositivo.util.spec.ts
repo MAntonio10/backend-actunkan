@@ -1,6 +1,7 @@
 import { webcrypto } from 'crypto';
 import {
   construirPayloadQrDispositivo,
+  construirQrDeTicket,
   verificarFirmaDispositivo,
   verificarFirmaTicket,
 } from './qr.util';
@@ -174,5 +175,23 @@ ${f.slice(40)}`],
         taquilla.llavePublica,
       ),
     ).toBe(false);
+  });
+});
+
+describe('construirQrDeTicket con folio de taquilla', () => {
+  it('pone en el QR el folio firmado por la taquilla, no el oficial', () => {
+    const qr = JSON.parse(
+      construirQrDeTicket({
+        numeroTicket: 'NRC-0007',
+        folioDispositivo: 'TCK-D01-2026-000003',
+        qrFirma: 'firma',
+        dispositivoTaquilla: { idDispositivo: 'disp-1' },
+      }),
+    );
+    expect(qr).toEqual({
+      numeroTicket: 'TCK-D01-2026-000003',
+      firma: 'firma',
+      dispositivo: 'disp-1',
+    });
   });
 });

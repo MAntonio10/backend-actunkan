@@ -19,6 +19,27 @@ describe('resolverTarifaEn', () => {
 
   const whereDe = () => tx.tarifa.findFirst.mock.calls[0][0].where;
 
+  it('sin recorrido busca solo la tarifa general', async () => {
+    await resolverTarifaEn(tx, CLAVE);
+    expect(tx.tarifa.findFirst).toHaveBeenCalledTimes(1);
+    expect(whereDe().idTipoRecorrido).toBeNull();
+  });
+
+  it('con recorrido prefiere la tarifa del recorrido', async () => {
+    tx.tarifa.findFirst.mockResolvedValueOnce({ id: 9, precio: '35.0000' });
+    const tarifa = await resolverTarifaEn(tx, { ...CLAVE, idTipoRecorrido: 2 });
+    expect(tarifa.id).toBe(9);
+    expect(tx.tarifa.findFirst).toHaveBeenCalledTimes(1);
+    expect(whereDe().idTipoRecorrido).toBe(2);
+  });
+
+  it('con recorrido sin tarifa propia cae a la general', async () => {
+    tx.tarifa.findFirst.mockResolvedValueOnce(null);
+    const tarifa = await resolverTarifaEn(tx, { ...CLAVE, idTipoRecorrido: 2 });
+    expect(tarifa.id).toBe(1);
+    expect(tx.tarifa.findFirst.mock.calls[1][0].where.idTipoRecorrido).toBeNull();
+  });
+
   it('exige que la vigencia haya empezado', async () => {
     const fecha = new Date('2026-08-20T14:00:00.000Z');
     await resolverTarifaEn(tx, CLAVE, fecha);

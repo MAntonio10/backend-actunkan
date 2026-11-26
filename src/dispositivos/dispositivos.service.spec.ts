@@ -61,6 +61,12 @@ describe('DispositivosService', () => {
       usuario: {
         findUnique: jest.fn().mockResolvedValue({ id: 3, nombre: 'Admin' }),
       },
+      correlativo: {
+        findMany: jest.fn().mockResolvedValue([
+          { serie: 'NRC', anio: 0, ultimoNumero: 4 },
+          { serie: 'TCK', anio: 2026, ultimoNumero: 45 },
+        ]),
+      },
     };
 
     jest
@@ -200,6 +206,17 @@ describe('DispositivosService', () => {
    * Estas pruebas existen para que agregar un "reiniciar contador" falle acá y no
    * en la taquilla.
    */
+  describe('últimos números oficiales', () => {
+    // La taquilla los usa para imprimir sin conexión el número que sigue.
+    it('el alta devuelve el último número de cada serie', async () => {
+      const res: any = await service.registrar(
+        { idDispositivo: 'disp-1', llavePublica: llave },
+        { id: 3 } as any,
+      );
+      expect(res.correlativos).toEqual({ NRC: 4, 'TCK-2026': 45 });
+    });
+  });
+
   describe('el correlativo nunca retrocede', () => {
     it('renovar la llave no lo toca', async () => {
       prisma.dispositivoTaquilla.findUnique.mockResolvedValue(registrado());
