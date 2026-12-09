@@ -60,18 +60,34 @@ describe('TicketPdfService', () => {
     expect(largo.alto).toBeGreaterThan(corto.alto);
   });
 
-  it('reserva espacio extra para el país cuando el visitante es extranjero', async () => {
+  it('el país va en la línea del origen y no alarga el pase', async () => {
     const nacional = medidas(await service.generar(ticketBase()));
     const extranjero = medidas(
       await service.generar(
         ticketBase({
           origen: { nombre: 'Extranjero' },
-          pais: { nombre: 'España' },
+          pais: { nombre: 'Estados Unidos de América' },
         }),
       ),
     );
 
-    expect(extranjero.alto).toBeGreaterThan(nacional.alto);
+    expect(extranjero.alto).toBe(nacional.alto);
+  });
+
+  it('mide menos de la mitad que el diseño anterior (654 pt)', async () => {
+    const { alto } = medidas(
+      await service.generar(
+        ticketBase({
+          origen: { nombre: 'Extranjero' },
+          pais: { nombre: 'Angola' },
+          visitantePorTickets: [
+            { cantidad: 1, subtotal: '35', tipoVisitantes: { nombre: 'Adulto' } },
+          ],
+        }),
+      ),
+    );
+
+    expect(alto).toBeLessThan(654 / 1.6);
   });
 
   it('no arrastra los megabytes de los logos originales', async () => {

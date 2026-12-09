@@ -8,31 +8,31 @@ import { TIPO_TICKET_GUIA } from './tickets.service';
 
 /** Ancho de rollo de 80 mm expresado en puntos PDF (1 pt = 1/72"). */
 const ANCHO = 226.8;
-const MARGEN = 14;
+const MARGEN = 10;
 const CONTENIDO = ANCHO - MARGEN * 2;
 
-const COLOR = {
-  texto: '#1C1C1A',
-  gris: '#7A7A75',
-  /** Las cajas van sin relleno: en impresora térmica cualquier fondo sale como mancha. */
-  borde: '#000000',
-  linea: '#9A9A94',
-};
-
 /**
- * Acento por tipo de pase. La térmica imprime en blanco y negro, pero el PDF
- * descargado se distingue de un vistazo: verde para el visitante, ámbar para el guía.
+ * Todo en negro puro y en negrita. La térmica no tiene grises: los trama, y un
+ * texto gris de 6,5 pt salía tan tenue que no se leía. Por la misma razón no
+ * hay líneas finas ni punteadas: las que quedan miden 1,5 pt.
  */
-const ACENTO = {
-  VISITANTE: '#2F6B3D',
-  GUIA: '#B07D00',
-  /** Un pase anulado se distingue antes de leerlo: marco y sellos en rojo. */
-  ANULADO: '#B3261E',
-};
+const NEGRO = '#000000';
+const LINEA = 1.5;
 
-const ALTO_LOGO = 30;
-const LADO_QR = 116;
-const ALTO_LINEA_DETALLE = 13;
+const ALTO_LOGO = 34;
+/** «ACTÚN KAN» (17 pt) más el tipo de pase (10,5 pt) debajo. */
+const ALTO_TITULO = 33;
+/**
+ * 84 pt ≈ 30 mm. El QR es de 45 módulos (folio + firma HMAC, corrección M):
+ * ~0,66 mm por módulo, unos 5 puntos de una térmica de 203 dpi. Debajo de
+ * ~0,5 mm por módulo empiezan a fallar los lectores con papel térmico gastado.
+ */
+const LADO_QR = 84;
+const ALTO_FILA = 17;
+const ALTO_LINEA_DETALLE = 14;
+const ALTO_CAJA = 30;
+/** Insignias de ANULADO y GUÍA SIN CARNET: 20 pt de caja + 6 de aire. */
+const ALTO_INSIGNIA = 26;
 
 @Injectable()
 export class TicketPdfService {
@@ -40,9 +40,12 @@ export class TicketPdfService {
   private logosCache: { actun?: Buffer; propeten?: Buffer } | null = null;
 
   /**
-   * Los logos se leen de `logos/optimizados`, generados por
-   * `scripts/optimizar-logos.ts`. Los originales pesan más de 1 MB cada uno y
-   * harían que cada pase rondara los 2 MB.
+   * Los logos se leen de `logos/optimizados`, en su versión de 1 bit
+   * (`*-bn.png`): blanco y negro puros, sin grises que la térmica tramaría.
+   * shortcut: los `*-bn.png` se hicieron una vez a mano (umbral; en ProPetén
+   * además se invierte el fondo verde claro), no los genera
+   * `scripts/optimizar-logos.ts`; si cambian los logos hay que rehacerlos.
+   * El pase sin conexión usa las mismas imágenes, copiadas en el `public/` del front.
    */
   private cargarLogos() {
     if (this.logosCache) return this.logosCache;
@@ -51,7 +54,9 @@ export class TicketPdfService {
       join(process.cwd(), 'logos', 'optimizados'),
       join(__dirname, '..', '..', '..', 'logos', 'optimizados'),
     ];
-    const base = posibles.find((ruta) => existsSync(join(ruta, 'actun.png')));
+    const base = posibles.find((ruta) =>
+      existsSync(join(ruta, 'actun-bn.png')),
+    );
 
     if (!base) {
       // El pase se emite igual sin logos: es preferible a no poder imprimir.
@@ -63,8 +68,8 @@ export class TicketPdfService {
     }
 
     this.logosCache = {
-      actun: readFileSync(join(base, 'actun.png')),
-      propeten: readFileSync(join(base, 'Propeten.png')),
+      actun: readFileSync(join(base, 'actun-bn.png')),
+      propeten: readFileSync(join(base, 'Propeten-bn.png')),
     };
     return this.logosCache;
   }
@@ -77,39 +82,77 @@ export class TicketPdfService {
     return new Date(fecha).toISOString().slice(0, 10);
   }
 
+  private linea(doc: any, y: number) {
+    doc
+      .moveTo(MARGEN, y)
+      .lineTo(ANCHO - MARGEN, y)
+      .lineWidth(LINEA)
+      .stroke(NEGRO);
+  }
+
+  /** Etiqueta a la izquierda, valor a la derecha, en una sola línea. */
+  private fila(
+    doc: any,
+    y: number,
+    etiqueta: string,
+    valor: string,
+    fuenteValor = 'Helvetica-Bold',
+  ): number {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9)
+      .fillColor(NEGRO)
+      .text(etiqueta.toUpperCase(), MARGEN, y + 2, { lineBreak: false });
+    const anchoValor =
+      CONTENIDO - doc.widthOfString(etiqueta.toUpperCase()) - 8;
+
+    // Un valor largo («Extranjero · Estados Unidos…») se achica hasta caber en
+    // la línea en vez de cortarse: el dato completo importa más que el tamaño.
+    let tam = fuenteValor.startsWith('Courier') ? 13 : 11.5;
+    doc.font(fuenteValor);
+    while (tam > 8 && doc.fontSize(tam).widthOfString(valor) > anchoValor) {
+      tam -= 0.5;
+    }
+    doc.text(valor, ANCHO - MARGEN - anchoValor, y + (11.5 - tam) / 2, {
+      width: anchoValor,
+      align: 'right',
+      lineBreak: false,
+      ellipsis: true,
+    });
+
+    return y + ALTO_FILA;
+  }
+
   /**
-   * Caja con etiqueta a la izquierda y valor a la derecha.
-   * Solo contorno, sin relleno: un fondo sólido sale como mancha oscura en térmica.
+   * Caja del total, con contorno grueso y sin relleno. La etiqueta dice el
+   * estado del cobro («Monto pagado», «Pago pendiente»…), así que reemplaza a
+   * la antigua caja de monto y a la línea de «Total a pagar», que repetían
+   * la misma cifra.
    */
   private caja(
     doc: any,
     y: number,
     etiqueta: string,
     valor: string,
-    opciones: {
-      fuenteValor?: string;
-      tamValor?: number;
-      colorValor?: string;
-    } = {},
+    opciones: { tamValor?: number } = {},
   ): number {
-    const alto = 28;
+    const alto = ALTO_CAJA;
     doc
-      .roundedRect(MARGEN, y, CONTENIDO, alto, 5)
-      .lineWidth(0.9)
-      .stroke(COLOR.borde);
+      .rect(MARGEN, y, CONTENIDO, alto)
+      .lineWidth(LINEA)
+      .stroke(NEGRO);
 
     doc
-      .font('Helvetica')
-      .fontSize(6.5)
-      .fillColor(COLOR.gris)
-      .text(etiqueta.toUpperCase(), MARGEN + 10, y + 11, { lineBreak: false });
+      .font('Helvetica-Bold')
+      .fontSize(9.5)
+      .fillColor(NEGRO)
+      .text(etiqueta.toUpperCase(), MARGEN + 7, y + 10.5, { lineBreak: false });
 
     doc
-      .font(opciones.fuenteValor ?? 'Helvetica-Bold')
-      .fontSize(opciones.tamValor ?? 9)
-      .fillColor(opciones.colorValor ?? COLOR.texto)
-      .text(valor, MARGEN + 10, y + 10, {
-        width: CONTENIDO - 20,
+      .font('Helvetica-Bold')
+      .fontSize(opciones.tamValor ?? 17)
+      .text(valor, MARGEN + 7, y + 7, {
+        width: CONTENIDO - 14,
         align: 'right',
         lineBreak: false,
       });
@@ -117,51 +160,26 @@ export class TicketPdfService {
     return y + alto;
   }
 
-  /** Línea punteada; con `muescas` dibuja los recortes laterales del recibo. */
-  private separador(doc: any, y: number, muescas = false) {
-    if (muescas) {
-      doc.circle(0, y, 6).fill('#FFFFFF');
-      doc.circle(ANCHO, y, 6).fill('#FFFFFF');
+  /** Insignia de estado: invertida (fondo negro) si el pase no vale. */
+  private insignia(doc: any, y: number, texto: string, invertida: boolean) {
+    const alto = ALTO_INSIGNIA - 6;
+    if (invertida) {
+      // Un relleno negro puro sí imprime limpio; lo que tramaba eran los grises.
+      doc.rect(MARGEN, y, CONTENIDO, alto).fill(NEGRO);
+    } else {
+      doc.rect(MARGEN, y, CONTENIDO, alto).lineWidth(LINEA).stroke(NEGRO);
     }
 
     doc
-      .moveTo(MARGEN + (muescas ? 6 : 0), y)
-      .lineTo(ANCHO - MARGEN - (muescas ? 6 : 0), y)
-      .dash(2, { space: 2 })
-      .strokeColor(COLOR.linea)
-      .lineWidth(0.8)
-      .stroke()
-      .undash();
-  }
-
-  private etiquetaValor(
-    doc: any,
-    x: number,
-    y: number,
-    ancho: number,
-    etiqueta: string,
-    valor: string,
-    opciones: { align?: 'left' | 'right'; color?: string; tam?: number } = {},
-  ): number {
-    const align = opciones.align ?? 'left';
-
-    doc
-      .font('Helvetica')
-      .fontSize(6.5)
-      .fillColor(COLOR.gris)
-      .text(etiqueta.toUpperCase(), x, y, {
-        width: ancho,
-        align,
+      .font('Helvetica-Bold')
+      .fontSize(11)
+      .fillColor(invertida ? '#FFFFFF' : NEGRO)
+      .text(texto, MARGEN, y + 5, {
+        width: CONTENIDO,
+        align: 'center',
         lineBreak: false,
       });
-
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(opciones.tam ?? 11)
-      .fillColor(opciones.color ?? COLOR.texto)
-      .text(valor, x, y + 10, { width: ancho, align });
-
-    return doc.y;
+    doc.fillColor(NEGRO);
   }
 
   /**
@@ -180,17 +198,12 @@ export class TicketPdfService {
      * documento afirmaba que se había cobrado algo que nunca se cobró.
      */
     const anulado = Boolean(ticket.anulado);
-    const acento = anulado
-      ? ACENTO.ANULADO
-      : esGuia
-        ? ACENTO.GUIA
-        : ACENTO.VISITANTE;
     const logos = this.cargarLogos();
 
     const payloadQr = construirQrDeTicket(ticket);
     const qrPng = await QRCode.toBuffer(payloadQr, {
       type: 'png',
-      width: 460,
+      scale: 8,
       margin: 0,
       errorCorrectionLevel: 'M',
     });
@@ -203,8 +216,9 @@ export class TicketPdfService {
     });
     regla.end();
 
-    const hayPais = Boolean(ticket.pais?.nombre);
-    const altoInsignia = (esGuia ? 26 : 0) + (anulado ? 26 : 0);
+    const hayOrigen = Boolean(ticket.origen?.nombre);
+    const altoInsignias =
+      (esGuia ? ALTO_INSIGNIA : 0) + (anulado ? ALTO_INSIGNIA : 0);
 
     // Desglose por categoría. El pase de guía no lo lleva: es una sola persona.
     const detalle: Array<{ texto: string; monto: string }> = (
@@ -216,40 +230,28 @@ export class TicketPdfService {
         monto: this.moneda(v.subtotal),
       }));
     const altoDetalle = detalle.length
-      ? 12 + detalle.length * ALTO_LINEA_DETALLE + 10
+      ? detalle.length * ALTO_LINEA_DETALLE + 6
       : 0;
 
     const alto =
-      18 +
-      ALTO_LOGO +
-      10 +
-      20 +
-      12 +
-      altoInsignia +
-      14 +
-      14 +
-      28 +
       8 +
-      28 +
-      16 +
-      10 +
+      ALTO_LOGO +
+      4 +
+      ALTO_TITULO +
+      6 +
+      8 +
+      altoInsignias +
+      ALTO_FILA * 4 +
+      (hayOrigen ? ALTO_FILA : 0) +
+      13 +
       altoNombre +
-      14 +
-      26 +
-      14 +
-      26 +
-      (hayPais ? 24 : 0) +
+      4 +
+      8 +
       altoDetalle +
-      14 +
-      28 +
-      18 +
-      18 +
-      30 +
-      16 +
+      ALTO_CAJA +
+      10 +
       LADO_QR +
-      22 +
-      12 +
-      18;
+      10;
 
     const doc = new PDFDocument({ size: [ANCHO, alto], margin: 0 });
     const trozos: Buffer[] = [];
@@ -261,221 +263,115 @@ export class TicketPdfService {
 
     doc.rect(0, 0, ANCHO, alto).fill('#FFFFFF');
 
-    // Marco del color de acento: es lo que distingue de un vistazo el pase de guía
-    // del de visitante al descargarlo. Solo contorno, para no cargar tinta.
-    doc
-      .roundedRect(5, 5, ANCHO - 10, alto - 10, 8)
-      .lineWidth(1.6)
-      .stroke(acento);
+    let y = 8;
 
-    let y = 18;
-
-    // --- Encabezado: logos, nombre del parque y tipo de pase ---
+    // --- Encabezado: logos juntos y centrados, debajo el nombre del parque ---
     if (logos.propeten && logos.actun) {
       const anchoPro = ALTO_LOGO * (124 / 140);
       const anchoAct = ALTO_LOGO * (170 / 140);
-      const separacion = 12;
-      const total = anchoPro + separacion + anchoAct;
-      const inicio = (ANCHO - total) / 2;
-
+      const separacion = 8;
+      const inicio = (ANCHO - (anchoPro + separacion + anchoAct)) / 2;
       doc.image(logos.propeten, inicio, y, { height: ALTO_LOGO });
-      doc
-        .moveTo(inicio + anchoPro + separacion / 2, y + 4)
-        .lineTo(inicio + anchoPro + separacion / 2, y + ALTO_LOGO - 4)
-        .strokeColor(COLOR.linea)
-        .lineWidth(0.8)
-        .stroke();
       doc.image(logos.actun, inicio + anchoPro + separacion, y, {
         height: ALTO_LOGO,
       });
     }
-    y += ALTO_LOGO + 10;
+    y += ALTO_LOGO + 4;
 
     doc
       .font('Helvetica-Bold')
-      .fontSize(16)
-      .fillColor(COLOR.texto)
-      .text('ACTÚN KAN', 0, y, { width: ANCHO, align: 'center' });
-    y += 20;
-
-    doc
-      .font('Helvetica')
-      .fontSize(8)
-      .fillColor(acento)
-      .text(esGuia ? 'PASE DE GUÍA' : 'PASE DE ACCESO', 0, y, {
+      .fontSize(17)
+      .fillColor(NEGRO)
+      .text('ACTÚN KAN', 0, y, {
         width: ANCHO,
         align: 'center',
+        lineBreak: false,
       });
-    y += 12;
+    doc
+      .fontSize(10.5)
+      .text(esGuia ? 'PASE DE GUÍA' : 'PASE DE ACCESO', 0, y + 20, {
+        width: ANCHO,
+        align: 'center',
+        lineBreak: false,
+      });
+    y += ALTO_TITULO + 6;
 
-    if (anulado) {
-      const anchoInsignia = 150;
-      const xInsignia = (ANCHO - anchoInsignia) / 2;
-
-      doc
-        .roundedRect(xInsignia, y + 2, anchoInsignia, 18, 9)
-        .lineWidth(1.4)
-        .stroke(ACENTO.ANULADO);
-
-      doc
-        .font('Helvetica-Bold')
-        .fontSize(8)
-        .fillColor(ACENTO.ANULADO)
-        .text('ANULADO · NO VÁLIDO', xInsignia, y + 8, {
-          width: anchoInsignia,
-          align: 'center',
-          lineBreak: false,
-        });
-
-      y += 26;
-    }
-
-    // El pase de guía se cobra aparte del grupo: conviene que se lea sin ambigüedad.
-    if (esGuia) {
-      const anchoInsignia = 118;
-      const xInsignia = (ANCHO - anchoInsignia) / 2;
-
-      doc
-        .roundedRect(xInsignia, y + 2, anchoInsignia, 16, 8)
-        .lineWidth(1)
-        .stroke(acento);
-
-      doc
-        .font('Helvetica-Bold')
-        .fontSize(7)
-        .fillColor(acento)
-        .text('GUÍA SIN CARNET', xInsignia, y + 7, {
-          width: anchoInsignia,
-          align: 'center',
-          lineBreak: false,
-        });
-
-      y += 26;
-    }
-    y += 14;
-
-    this.separador(doc, y);
-    y += 14;
-
-    // --- Datos del ticket ---
-    y = this.caja(doc, y, 'No. Ticket', ticket.numeroTicket, {
-      fuenteValor: 'Courier-Bold',
-      tamValor: 10,
-      colorValor: acento,
-    });
+    this.linea(doc, y);
     y += 8;
 
-    y = this.caja(
+    // Los estados van arriba: si el pase no sirve, es lo primero que se ve.
+    if (anulado) {
+      this.insignia(doc, y, 'ANULADO · NO VÁLIDO', true);
+      y += ALTO_INSIGNIA;
+    }
+    // El pase de guía se cobra aparte del grupo: conviene que se lea sin ambigüedad.
+    if (esGuia) {
+      this.insignia(doc, y, 'GUÍA SIN CARNET', false);
+      y += ALTO_INSIGNIA;
+    }
+
+    // --- Datos del ticket ---
+    y = this.fila(doc, y, 'No. Ticket', ticket.numeroTicket, 'Courier-Bold');
+    y = this.fila(
       doc,
       y,
       'Atracción',
-      (ticket.atraccion?.nombre ?? '').toUpperCase(),
-      {
-        tamValor: 8.5,
-      },
+      (ticket.atraccion?.nombre ?? '-').toUpperCase(),
     );
-    y += 16;
-
-    doc
-      .font('Helvetica')
-      .fontSize(6.5)
-      .fillColor(COLOR.gris)
-      .text(esGuia ? 'GUÍA' : 'TITULAR / GRUPO', MARGEN, y, {
-        lineBreak: false,
-      });
-    y += 10;
 
     doc
       .font('Helvetica-Bold')
-      .fontSize(13)
-      .fillColor(COLOR.texto)
-      .text(ticket.nombre, MARGEN, y, { width: CONTENIDO });
-    y += altoNombre + 14;
+      .fontSize(9)
+      .text(esGuia ? 'GUÍA' : 'TITULAR / GRUPO', MARGEN, y + 2, {
+        lineBreak: false,
+      });
+    y += 13;
+    doc.fontSize(13).text(ticket.nombre, MARGEN, y, { width: CONTENIDO });
+    y += altoNombre + 4;
 
-    const mitad = CONTENIDO / 2;
-    this.etiquetaValor(
+    y = this.fila(doc, y, 'Fecha', this.fechaCorta(ticket.fechaCreacion));
+    y = this.fila(
       doc,
-      MARGEN,
       y,
-      mitad,
-      'Fecha',
-      this.fechaCorta(ticket.fechaCreacion),
-    );
-    this.etiquetaValor(
-      doc,
-      MARGEN + mitad,
-      y,
-      mitad,
       'Personas',
-      `${ticket.cantidadPersonas} Pax`,
-      {
-        align: 'right',
-      },
+      esGuia ? '1 Guía' : `${ticket.cantidadPersonas} Pax`,
     );
-    y += 26;
-
-    this.etiquetaValor(
-      doc,
-      MARGEN,
-      y,
-      CONTENIDO,
-      'Origen',
-      ticket.origen?.nombre ?? '-',
-      {
-        color: acento,
-      },
-    );
-    y += 26;
-
-    if (hayPais) {
-      this.etiquetaValor(
+    if (hayOrigen) {
+      // Origen y país en una línea: «Extranjero · Angola».
+      y = this.fila(
         doc,
-        MARGEN,
         y,
-        CONTENIDO,
-        'País',
-        ticket.pais.nombre,
-        { tam: 10 },
+        'Origen',
+        [ticket.origen.nombre, ticket.pais?.nombre].filter(Boolean).join(' · '),
       );
-      y += 24;
     }
+
+    y += 2;
+    this.linea(doc, y);
+    y += 6;
 
     // --- Desglose por categoría de visitante ---
     if (detalle.length) {
-      doc
-        .font('Helvetica')
-        .fontSize(6.5)
-        .fillColor(COLOR.gris)
-        .text('DETALLE', MARGEN, y, { lineBreak: false });
-      y += 12;
-
       const anchoMonto = 52;
       const anchoTexto = CONTENIDO - anchoMonto - 6;
 
       for (const linea of detalle) {
         doc
-          .font('Helvetica')
-          .fontSize(8)
-          .fillColor(COLOR.texto)
+          .font('Helvetica-Bold')
+          .fontSize(10.5)
           .text(linea.texto, MARGEN, y, {
             width: anchoTexto,
             lineBreak: false,
             ellipsis: true,
           });
-
-        doc
-          .font('Helvetica-Bold')
-          .fontSize(8)
-          .fillColor(COLOR.texto)
-          .text(linea.monto, MARGEN + anchoTexto + 6, y, {
-            width: anchoMonto,
-            align: 'right',
-            lineBreak: false,
-          });
-
+        doc.text(linea.monto, MARGEN + anchoTexto + 6, y, {
+          width: anchoMonto,
+          align: 'right',
+          lineBreak: false,
+        });
         y += ALTO_LINEA_DETALLE;
       }
-      y += 10;
+      y += 6;
     }
 
     let pagos: any[] = [];
@@ -524,81 +420,18 @@ export class TicketPdfService {
         : tienePagoNoConfirmado
           ? 'Pago no confirmado'
           : 'Monto pagado';
-    y += 14;
-    y = this.caja(doc, y, etiquetaMonto, this.moneda(ticket.montoTotal), {
-      tamValor: 11,
-    });
-    y += 18;
-
-    // --- Total y QR ---
-    this.separador(doc, y, true);
-    y += 18;
-
-    doc
-      .font('Helvetica')
-      .fontSize(7)
-      .fillColor(COLOR.gris)
-      .text(anulado ? 'TOTAL ANULADO' : 'TOTAL A PAGAR', MARGEN, y + 10, {
-        lineBreak: false,
-      });
-
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(20)
-      .fillColor(COLOR.texto)
-      .text(this.moneda(ticket.montoTotal), MARGEN, y, {
-        width: CONTENIDO,
-        align: 'right',
-        lineBreak: false,
-      });
-    y += 30 + 16;
-
-    const xQr = (ANCHO - LADO_QR) / 2;
-    doc
-      .roundedRect(xQr - 8, y - 8, LADO_QR + 16, LADO_QR + 16, 6)
-      .lineWidth(0.9)
-      .stroke(COLOR.borde);
-    doc.image(qrPng, xQr, y, { width: LADO_QR, height: LADO_QR });
-    y += LADO_QR + 22;
+    y = this.caja(doc, y, etiquetaMonto, this.moneda(ticket.montoTotal), {});
+    y += 10;
 
     /*
-     * Sello diagonal sobre el QR. El código se deja impreso a propósito: si
-     * alguien presenta el papel en la garita, escanearlo tiene que dar el
-     * rechazo explícito en vez de un «ticket no encontrado». El sello es para
-     * que ni siquiera haga falta escanearlo.
+     * QR centrado y sin texto. El de un pase anulado se deja impreso a
+     * propósito: escanearlo en la garita tiene que dar el rechazo explícito en
+     * vez de «ticket no encontrado».
      */
-    if (anulado) {
-      const centroX = ANCHO / 2;
-      const centroY = y - LADO_QR / 2 - 11;
-
-      doc.save();
-      doc.rotate(-24, { origin: [centroX, centroY] });
-      doc
-        .font('Helvetica-Bold')
-        .fontSize(26)
-        .fillColor(ACENTO.ANULADO)
-        .fillOpacity(0.72)
-        .text('ANULADO', 0, centroY - 16, {
-          width: ANCHO,
-          align: 'center',
-          lineBreak: false,
-        });
-      doc.fillOpacity(1);
-      doc.restore();
-    }
-
-    doc
-      .font('Helvetica')
-      .fontSize(6.5)
-      .fillColor(anulado ? ACENTO.ANULADO : COLOR.gris)
-      .text(
-        anulado
-          ? 'TICKET ANULADO · NO VÁLIDO PARA INGRESO'
-          : 'ESCANEE PARA VALIDAR TICKET',
-        0,
-        y,
-        { width: ANCHO, align: 'center' },
-      );
+    doc.image(qrPng, (ANCHO - LADO_QR) / 2, y, {
+      width: LADO_QR,
+      height: LADO_QR,
+    });
 
     doc.end();
     return terminado;
