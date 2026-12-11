@@ -117,6 +117,8 @@ export class TicketPdfService {
       width: anchoValor,
       align: 'right',
       lineBreak: false,
+      // Sin `height`, pdfkit ignora `lineBreak` y parte en dos líneas lo que no cabe.
+      height: tam * 1.2,
       ellipsis: true,
     });
 
