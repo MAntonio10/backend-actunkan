@@ -74,7 +74,7 @@ describe('TicketPdfService', () => {
     expect(extranjero.alto).toBe(nacional.alto);
   });
 
-  it('mide menos de la mitad que el diseño anterior (654 pt)', async () => {
+  it('mide menos de dos tercios del diseño anterior (654 pt), con el margen de corte incluido', async () => {
     const { alto } = medidas(
       await service.generar(
         ticketBase({
@@ -87,7 +87,7 @@ describe('TicketPdfService', () => {
       ),
     );
 
-    expect(alto).toBeLessThan(654 / 1.6);
+    expect(alto).toBeLessThan((654 * 2) / 3);
   });
 
   it('no arrastra los megabytes de los logos originales', async () => {

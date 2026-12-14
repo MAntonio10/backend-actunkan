@@ -23,6 +23,12 @@ const ALTO_FILA = 17;
 const ALTO_CAJA = 30;
 /** Insignia de ANULADO: 20 pt de caja + 6 de aire. */
 const ALTO_INSIGNIA = 26;
+/**
+ * Papel en blanco al final, ~18 mm. La térmica de taquilla corta (o se
+ * arranca contra la cuchilla) unos 11 mm antes de lo último impreso: con 3,5 mm
+ * de aire el QR salía partido y su resto aparecía al inicio del siguiente pase.
+ */
+const MARGEN_CORTE = 51;
 
 @Injectable()
 export class DonacionPdfService {
@@ -151,7 +157,7 @@ export class DonacionPdfService {
       10 +
       14 +
       altoAviso +
-      10;
+      MARGEN_CORTE;
 
     const doc = new PDFDocument({ size: [ANCHO, alto], margin: 0 });
     const trozos: Buffer[] = [];
