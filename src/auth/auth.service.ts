@@ -3,6 +3,7 @@ import {
   UnauthorizedException,
   NotFoundException,
   BadRequestException,
+  ServiceUnavailableException,
   Logger,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -254,11 +255,20 @@ export class AuthService {
       });
     });
 
-    await this.mailService.enviarCodigoRestablecimiento(
-      usuario.correo,
-      usuario.nombre,
-      codigo,
-    );
+    try {
+      await this.mailService.enviarCodigoRestablecimiento(
+        usuario.correo,
+        usuario.nombre,
+        codigo,
+      );
+    } catch {
+      // El detalle (credenciales, red) queda en el log de MailService; al
+      // usuario solo le sirve saber que el correo no salió.
+      throw new ServiceUnavailableException(
+        'No se pudo enviar el correo con el código de verificación. ' +
+          'Intente de nuevo en unos minutos o comuníquese con el administrador.',
+      );
+    }
 
     return {
       mensaje: `Se ha enviado un código de verificación de 6 dígitos al correo electrónico '${usuario.correo}'.`,
