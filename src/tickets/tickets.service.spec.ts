@@ -50,13 +50,13 @@ const ADULTO = { id: 1, codigo: 'adulto', nombre: 'Adulto', anulado: false };
 const NINO = {
   id: 2,
   codigo: 'nino',
-  nombre: 'Niño (7 años o más)',
+  nombre: 'Niño (6 años o más)',
   anulado: false,
 };
 const NINO_MENOR = {
   id: 3,
   codigo: 'nino_menor',
-  nombre: 'Niño menor de 7 años',
+  nombre: 'Niño menor de 5 años',
   anulado: false,
 };
 const CENTRO_EDUCATIVO = {
@@ -234,7 +234,7 @@ describe('TicketsService', () => {
       expect(res.montoVisitantes).toBe('50');
     });
 
-    it('cobra Q0 por el niño menor de 7 años sin consultar tarifa', async () => {
+    it('cobra Q0 por el niño menor de 5 años sin consultar tarifa', async () => {
       const res = await service.emitir(
         dtoBase({
           cantidades: [

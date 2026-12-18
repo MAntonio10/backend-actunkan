@@ -361,7 +361,7 @@ describe('Circuito de dinero: Cajas + Tickets + Donaciones (e2e)', () => {
         .expect(400);
     });
 
-    it('cobra Q0 por el niño menor de 7 años', async () => {
+    it('cobra Q0 por el niño menor de 5 años', async () => {
       const res = await request(http)
         .post('/tickets/emitir')
         .set(auth(tokenOk))

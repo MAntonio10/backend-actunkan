@@ -132,7 +132,7 @@ export class TarifasService {
         !CODIGOS_GRATUITOS.includes(tipoVisitante.codigo)
       ) {
         throw new BadRequestException(
-          `El precio de '${tipoVisitante.nombre}' debe ser mayor a 0. Solo las categorías gratuitas (niño menor de 7 años y visitante especial) admiten Q0.`,
+          `El precio de '${tipoVisitante.nombre}' debe ser mayor a 0. Solo las categorías gratuitas (niño menor de 5 años y visitante especial) admiten Q0.`,
         );
       }
 

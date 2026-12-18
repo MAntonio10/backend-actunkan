@@ -186,7 +186,7 @@ export class TicketsService {
     tipoVisitante: { id: number; codigo: string; nombre: string },
     fecha: Date = new Date(),
   ): Promise<Prisma.Decimal> {
-    // El menor de 7 años siempre entra gratis, exista o no una tarifa cargada.
+    // El menor de 5 años siempre entra gratis, exista o no una tarifa cargada.
     if (tipoVisitante.codigo === CATEGORIA_NINO_MENOR) {
       return new Prisma.Decimal(0);
     }
@@ -469,7 +469,7 @@ export class TicketsService {
    *
    * Es la parte que comparten la emisión online y la subida de ventas offline: las
    * mismas reglas de negocio (país obligatorio para extranjero, centro educativo no
-   * aplica a extranjero, menor de 7 años gratis) tienen que regir en los dos
+   * aplica a extranjero, menor de 5 años gratis) tienen que regir en los dos
    * caminos, y duplicarlas garantizaría que con el tiempo divergieran.
    *
    * @param fecha Momento de la venta, que decide qué tarifa aplica. Ahora para la

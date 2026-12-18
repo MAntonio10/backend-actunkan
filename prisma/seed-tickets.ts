@@ -24,8 +24,8 @@ const ORIGENES = [
 
 const TIPOS_VISITANTE = [
   { codigo: 'adulto', nombre: 'Adulto' },
-  { codigo: 'nino', nombre: 'Niño (7 años o más)' },
-  { codigo: 'nino_menor', nombre: 'Niño menor de 7 años' },
+  { codigo: 'nino', nombre: 'Niño (6 años o más)' },
+  { codigo: 'nino_menor', nombre: 'Niño menor de 5 años' },
   { codigo: 'centro_educativo', nombre: 'Centro educativo (nivel primario)' },
   { codigo: 'visitante_especial', nombre: 'Visitante especial' },
 ];

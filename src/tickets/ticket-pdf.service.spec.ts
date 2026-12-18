@@ -113,7 +113,7 @@ describe('TicketPdfService', () => {
             {
               cantidad: 3,
               subtotal: '30',
-              tipoVisitantes: { nombre: 'Niño (7 años o más)' },
+              tipoVisitantes: { nombre: 'Niño (6 años o más)' },
             },
           ],
         }),
@@ -136,7 +136,7 @@ describe('TicketPdfService', () => {
             {
               cantidad: 0,
               subtotal: '0',
-              tipoVisitantes: { nombre: 'Niño menor de 7 años' },
+              tipoVisitantes: { nombre: 'Niño menor de 5 años' },
             },
           ],
         }),

@@ -46,8 +46,8 @@ const ORIGENES = [
 
 const TIPOS_VISITANTE = [
   { codigo: 'adulto', nombre: 'Adulto' },
-  { codigo: 'nino', nombre: 'Niño (7 años o más)' },
-  { codigo: 'nino_menor', nombre: 'Niño menor de 7 años' },
+  { codigo: 'nino', nombre: 'Niño (6 años o más)' },
+  { codigo: 'nino_menor', nombre: 'Niño menor de 5 años' },
   { codigo: 'centro_educativo', nombre: 'Centro educativo (nivel primario)' },
   { codigo: 'visitante_especial', nombre: 'Visitante especial' },
 ];
@@ -155,6 +155,15 @@ async function sembrarCatalogos(ahora: Date) {
     TIPOS_VISITANTE,
     ahora,
   );
+  // Renombres únicos: solo tocan la fila si conserva el nombre viejo.
+  await prisma.tipoVisitante.updateMany({
+    where: { codigo: 'nino', nombre: 'Niño (7 años o más)' },
+    data: { nombre: 'Niño (6 años o más)', fechaActualizacion: ahora },
+  });
+  await prisma.tipoVisitante.updateMany({
+    where: { codigo: 'nino_menor', nombre: 'Niño menor de 7 años' },
+    data: { nombre: 'Niño menor de 5 años', fechaActualizacion: ahora },
+  });
   const tiposRecorrido = await sembrarCatalogoPorCodigo(
     prisma.tipoRecorrido,
     'Tipos de recorrido',
