@@ -6,7 +6,14 @@ import {
 import { kpiEntero } from '../comunes';
 
 /** Orden en que se leen las acciones dentro de una celda. */
-const ORDEN_ACCIONES = ['Ver', 'Crear', 'Editar', 'Anular', 'Exportar'];
+const ORDEN_ACCIONES = [
+  'Ver',
+  'Crear',
+  'Editar',
+  'Anular',
+  'Exportar',
+  'CambiarContrasena',
+];
 
 /** Iniciales de cada acción: la matriz cabe en una página solo así. */
 const INICIAL: Record<string, string> = {
@@ -15,6 +22,7 @@ const INICIAL: Record<string, string> = {
   Editar: 'E',
   Anular: 'A',
   Exportar: 'X',
+  CambiarContrasena: 'P',
 };
 
 /**
@@ -129,7 +137,8 @@ export const usuariosPermisos: DefinicionReporte = {
 
     return {
       titulo: 'Matriz de permisos',
-      subtitulo: 'V = Ver · C = Crear · E = Editar · A = Anular · X = Exportar',
+      subtitulo:
+        'V = Ver · C = Crear · E = Editar · A = Anular · X = Exportar · P = Cambiar contraseñas',
       filtrosAplicados: filtros.aplicados,
       kpis: [
         kpiEntero('Usuarios', filas.length),

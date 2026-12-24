@@ -95,7 +95,7 @@ const MODULOS: Array<{ nombre: string; acciones: string[]; padre?: string }> = [
   { nombre: 'Usuarios', acciones: ['Ver', 'Crear', 'Editar', 'Anular'] },
   { nombre: 'Puestos', acciones: ['Ver', 'Crear', 'Editar', 'Anular'] },
   { nombre: 'Bitacora', acciones: ['Ver'] },
-  { nombre: 'Configuracion', acciones: ['Ver', 'Editar'] },
+  { nombre: 'Configuracion', acciones: ['Ver', 'Editar', 'CambiarContrasena'] },
 ];
 
 const PUESTO_ADMIN = 'Administrador';

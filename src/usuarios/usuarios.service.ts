@@ -235,18 +235,11 @@ export class UsuariosService {
         }
       }
 
-      let contrasenaEncriptada = usuarioExistente.contrasena;
-      if (dto.contrasena) {
-        const salt = await bcrypt.genSalt(10);
-        contrasenaEncriptada = await bcrypt.hash(dto.contrasena, salt);
-      }
-
       const usuarioActualizado = await tx.usuario.update({
         where: { id },
         data: {
           nombre: dto.nombre ?? usuarioExistente.nombre,
           correo: dto.correo ?? usuarioExistente.correo,
-          contrasena: contrasenaEncriptada,
           idPuesto: dto.idPuesto ?? usuarioExistente.idPuesto,
           telefono: dto.telefono ?? usuarioExistente.telefono,
           anulado: dto.anulado ?? usuarioExistente.anulado,
